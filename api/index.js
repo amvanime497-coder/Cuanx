@@ -272,7 +272,7 @@ const back = () => { show(prev); };
 // ---------- Rekomendasi ----------
 async function runScan(force) {
   $('rekinfo').textContent = 'Memindai koin Indodax… (±10-20 detik)';
-  try { const d = await api('/api?r=scan&limit=120' + (force ? '&t=' + Date.now() : '')); S = d.results; $('rekinfo').textContent = \`\${d.total} koin di Indodax · \${d.scanned} kandidat dianalisis · \${new Date(d.t).toLocaleTimeString('id-ID')}\`; drawRek(); if (view === 'pasar') drawMarket(); }
+  try { const d = await api('/api?r=scan&limit=90' + (force ? '&t=' + Date.now() : '')); S = d.results; $('rekinfo').textContent = \`\${d.total} koin di Indodax · \${d.scanned} kandidat dianalisis · \${new Date(d.t).toLocaleTimeString('id-ID')}\`; drawRek(); if (view === 'pasar') drawMarket(); }
   catch (e) { $('rekinfo').innerHTML = \`<span class="dn">\${e.message}</span>\`; }
 }
 function allocate(picks) {
@@ -295,6 +295,21 @@ function drawRek() {
   const w = S.filter(x => x.a.ok && !buys.includes(x)).slice(0, 6);
   $('watch').hidden = !w.length;
   $('watch').innerHTML = '<b>👀 Pantauan (HOLD, skor tertinggi)</b>' + w.map(x => \`<div class="coin" role="button" tabindex="0" onclick="openCoin('\${x.pair}')"><div><b>\${x.sym}</b> <small>\${x.a.setup}</small><div class="bar" style="max-width:140px"><i style="width:\${x.a.score}%"></i></div></div><div style="text-align:right">\${rp(x.price)}<br><small>skor \${x.a.score}</small></div></div>\`).join('');
+}
+
+// ---------- Sinyal cepat: BUY & Siap-siap tiap 15 detik ----------
+let rot = 0, quickBusy = false;
+async function quickScan() {
+  const top = S.filter(x => groupOf(x) !== 'hold');
+  if (quickBusy || !top.length) return;
+  quickBusy = true;
+  const pairs = Array.from({ length: Math.min(10, top.length) }, (_, i) => top[(rot + i) % top.length].pair);
+  rot = (rot + pairs.length) % top.length;
+  try {
+    const d = await api('/api?r=scan&pairs=' + pairs.join(',')), baru = Object.fromEntries(d.results.map(x => [x.pair, x]));
+    S = S.map(x => baru[x.pair] || x).sort((a, b) => b.a.score - a.a.score);
+    drawRek(); if (view === 'pasar') drawMarket();
+  } catch (e) {} finally { quickBusy = false; }
 }
 
 // ---------- Pasar (semua koin) ----------
@@ -411,7 +426,7 @@ function notify(t, b) {
 document.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[role=button]')) { e.preventDefault(); e.target.click(); } });
 runScan(); loadMarket();
 setInterval(loadMarket, 15000); setInterval(() => view === 'det' && loadDet(false), 20000);
-setInterval(() => pos().length && pollPos(), 30000); setInterval(() => runScan(), 180000);
+setInterval(() => pos().length && pollPos(), 30000); setInterval(() => runScan(), 180000); setInterval(quickScan, 15000);
 if (pos().length) pollPos();
 </script>
 </body>
@@ -452,7 +467,8 @@ async function handler(req, res) {
       add([...liq].sort((a, b) => b.vol - a.vol).slice(0, Math.ceil(limit * .45)));
       add([...liq].filter(c => c.ch24 != null).sort((a, b) => b.ch24 - a.ch24).slice(0, Math.ceil(limit * .4)));
       add([...liq].filter(c => c.ch7 != null).sort((a, b) => b.ch7 - a.ch7).slice(0, Math.ceil(limit * .2)));
-      const list = [...pick.values()].slice(0, limit), out = []; let i = 0;
+      const want = q.pairs ? String(q.pairs).split(',').slice(0, 10) : null;
+      const list = want ? coins.filter(c => want.includes(c.pair)) : [...pick.values()].slice(0, limit), out = []; let i = 0;
       await Promise.all(Array.from({ length: 10 }, async () => {
         while (i < list.length) {
           const c = list[i++];
@@ -460,7 +476,7 @@ async function handler(req, res) {
         }
       }));
       out.sort((x, y) => y.a.score - x.a.score);
-      return send(200, { t: Date.now(), total: coins.length, scanned: list.length, results: out }, 'application/json', 's-maxage=60, stale-while-revalidate=120');
+      return send(200, { t: Date.now(), total: coins.length, scanned: list.length, results: out }, 'application/json', q.pairs ? 's-maxage=10' : 's-maxage=60, stale-while-revalidate=120');
     }
     if (r === 'coin') {
       const pair = String(q.pair || '').toLowerCase();
