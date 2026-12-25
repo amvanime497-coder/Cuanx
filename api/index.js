@@ -221,6 +221,7 @@ a{color:#8be4f5;text-decoration:none}a:hover{text-decoration:underline}ul{list-s
 
   <section id="v-pasar" hidden class="wrap">
     <div class="card"><input id="q" placeholder="Cari koin (opsional): PEPE, DOGE…" oninput="drawMarket(true)">
+      <div class="row seg"><button id="g-buy" class="on" onclick="setG('buy')">BUY</button><button id="g-siap" onclick="setG('siap')">Siap-siap</button><button id="g-hold" onclick="setG('hold')">HOLD</button><button id="g-all" onclick="setG('all')">Semua</button></div>
       <div class="row seg"><button id="s-vol" class="on" onclick="sortM('vol')">Volume</button><button id="s-ch24" onclick="sortM('ch24')">Naik 24j</button><button id="s-ch7" onclick="sortM('ch7')">Naik 7h</button><button id="s-score" onclick="sortM('score')">Skor</button></div>
       <div class="mut" id="minfo" style="margin-top:6px"></div></div>
     <div class="card" id="mlist"></div>
@@ -271,7 +272,7 @@ const back = () => { show(prev); };
 // ---------- Rekomendasi ----------
 async function runScan(force) {
   $('rekinfo').textContent = 'Memindai koin Indodax… (±10-20 detik)';
-  try { const d = await api('/api?r=scan&limit=70' + (force ? '&t=' + Date.now() : '')); S = d.results; $('rekinfo').textContent = \`\${d.total} koin di Indodax · \${d.scanned} kandidat dianalisis · \${new Date(d.t).toLocaleTimeString('id-ID')}\`; drawRek(); }
+  try { const d = await api('/api?r=scan&limit=120' + (force ? '&t=' + Date.now() : '')); S = d.results; $('rekinfo').textContent = \`\${d.total} koin di Indodax · \${d.scanned} kandidat dianalisis · \${new Date(d.t).toLocaleTimeString('id-ID')}\`; drawRek(); if (view === 'pasar') drawMarket(); }
   catch (e) { $('rekinfo').innerHTML = \`<span class="dn">\${e.message}</span>\`; }
 }
 function allocate(picks) {
@@ -297,16 +298,23 @@ function drawRek() {
 }
 
 // ---------- Pasar (semua koin) ----------
+let grp = 'buy';
+// pengelompokan tampilan saja; ambang BUY tetap skor 55
+const groupOf = x => !x || !x.a.ok ? 'hold' : x.a.signal !== 'HOLD' ? 'buy' : x.a.tradeable && x.a.score >= 45 ? 'siap' : 'hold';
+function setG(k) { grp = k; shown = 100; ['buy', 'siap', 'hold', 'all'].forEach(x => $('g-' + x).classList.toggle('on', x === k)); drawMarket(); }
 async function loadMarket() { try { M = (await api('/api?r=market')).coins; if (view === 'pasar') drawMarket(); } catch (e) { $('minfo').textContent = e.message; } }
 function sortM(k) { sortKey = k; shown = 100; ['vol', 'ch24', 'ch7', 'score'].forEach(x => $('s-' + x).classList.toggle('on', x === k)); drawMarket(); }
 function drawMarket(reset) {
   if (reset) shown = 100; const t = $('q').value.trim().toLowerCase(), sa = SA();
   const sc = c => sa[c.pair] ? sa[c.pair].a.score : -1;
   let L = M.filter(c => !c.maint && (!t || c.sym.toLowerCase().includes(t) || c.name.toLowerCase().includes(t)));
+  const n = { buy: 0, siap: 0, hold: 0, all: L.length }; L.forEach(c => n[groupOf(sa[c.pair])]++);
+  [['buy', 'BUY'], ['siap', 'Siap-siap'], ['hold', 'HOLD'], ['all', 'Semua']].forEach(([k, l]) => $('g-' + k).textContent = l + ' ' + n[k]);
+  if (!t && grp !== 'all') L = L.filter(c => groupOf(sa[c.pair]) === grp);
   L.sort((a, b) => sortKey === 'score' ? sc(b) - sc(a) : ((b[sortKey] ?? -1e9) - (a[sortKey] ?? -1e9)));
-  $('minfo').textContent = \`\${L.length} koin · harga langsung dari Indodax\`;
-  $('mlist').innerHTML = L.slice(0, shown).map(c => {
-    const s = sa[c.pair], b = s && s.a.ok ? \`<span class="badge \${s.a.signal === 'STRONG BUY' ? 'SB' : s.a.signal}">\${s.a.signal === 'HOLD' ? 'HOLD' : s.a.signal}</span>\` : '<span class="mut">–</span>';
+  $('minfo').textContent = !S.length ? 'Sedang memindai sinyal…' : \`\${L.length} koin · \${!t && grp === 'siap' ? 'skor 45–54, belum waktunya beli' : 'harga dari Indodax'}\`;
+  $('mlist').innerHTML = !L.length ? '<div class="mut">Belum ada koin di kelompok ini.</div>' : L.slice(0, shown).map(c => {
+    const s = sa[c.pair], b = s && s.a.ok ? \`<span class="badge \${s.a.signal === 'STRONG BUY' ? 'SB' : s.a.signal}">\${groupOf(s) === 'siap' ? 'SIAP-SIAP' : s.a.signal}</span>\` : '<span class="mut">–</span>';
     return \`<div class="coin" role="button" tabindex="0" onclick="openCoin('\${c.pair}')"><div><b>\${c.sym}</b> <small>\${c.name}</small><br><small>Vol \${(c.vol / 1e6).toFixed(0)} jt</small></div><div style="text-align:right">\${rp(c.price)}<br><small class="\${cl(c.ch24)}">\${pc(c.ch24)}</small></div>\${b}</div>\`;
   }).join('') + (L.length > shown ? \`<button style="width:100%;margin-top:8px" onclick="shown+=100;drawMarket()">Tampilkan 100 lagi (\${L.length - shown} sisa)</button>\` : '');
 }
