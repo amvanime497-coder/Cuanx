@@ -239,9 +239,16 @@ a{color:#8be4f5;text-decoration:none}a:hover{text-decoration:underline}ul{list-s
     <div id="plist" class="wrap" style="padding:0"></div>
   </section>
 
+  <section id="v-perf" hidden class="wrap">
+    <div class="card"><h1 style="margin:0;font-size:22px">Performa</h1><div class="mut">Dihitung dari transaksi yang Anda catat di web ini, setelah perkiraan biaya.</div><div id="pstat"></div></div>
+    <div class="card"><b>Grafik untung/rugi per hari (Rp)</b><div id="pchart" style="height:260px;margin-top:8px"></div></div>
+    <div class="card"><b>Riwayat jual</b><div id="phist"></div></div>
+  </section>
+
   <section id="v-det" hidden class="wrap">
     <div class="card"><div class="row sp"><button onclick="back()">← Kembali</button><span class="mut" id="dupd"></span></div>
       <div class="row sp" style="margin-top:8px"><div><b class="big" id="dname"></b><div><span class="big" id="dprice"></span> <b id="dch"></b></div></div><span id="dbadge" class="badge"></span></div></div>
+    <div class="card" id="dpos" hidden></div>
     <div class="card" id="dsig"></div>
     <div class="card"><div class="row" id="tfs"></div><div id="chart" style="margin-top:8px"></div></div>
     <div class="card"><b>Rincian skor</b><div id="dfac"></div></div>
@@ -252,6 +259,7 @@ a{color:#8be4f5;text-decoration:none}a:hover{text-decoration:underline}ul{list-s
   <button id="n-rek" class="on" onclick="show('rek')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 10-13h-7z"/></svg>Rekomendasi</button>
   <button id="n-pasar" onclick="show('pasar')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M12 20V4M20 20v-7"/></svg>Pasar</button>
   <button id="n-port" onclick="show('port')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h18v12H3zM8 8V4h8v4"/></svg>Portofolio</button>
+  <button id="n-perf" onclick="show('perf')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18M7 15l4-4 3 3 6-7"/></svg>Performa</button>
 </nav>
 
 <script>
@@ -269,16 +277,16 @@ const SA = () => Object.fromEntries(S.map(x => [x.pair, x]));
 
 function show(v) {
   prev = view === 'det' ? prev : view; view = v;
-  ['rek', 'pasar', 'port', 'det'].forEach(k => $('v-' + k).hidden = k !== v);
-  ['rek', 'pasar', 'port'].forEach(k => $('n-' + k).classList.toggle('on', k === v));
-  if (v === 'pasar') drawMarket(); if (v === 'port') pollPos(); window.scrollTo(0, 0);
+  ['rek', 'pasar', 'port', 'perf', 'det'].forEach(k => $('v-' + k).hidden = k !== v);
+  ['rek', 'pasar', 'port', 'perf'].forEach(k => $('n-' + k).classList.toggle('on', k === v));
+  if (v === 'pasar') drawMarket(); if (v === 'port') pollPos(); if (v === 'perf') drawPerf(); window.scrollTo(0, 0);
 }
 const back = () => { show(prev); };
 
 // ---------- Rekomendasi ----------
 async function runScan(force) {
   $('rekinfo').textContent = 'Memindai koin Indodax… (±10-20 detik)';
-  try { const d = await api('/api?r=scan&limit=90' + (force ? '&t=' + Date.now() : '')); S = d.results; $('rekinfo').textContent = \`\${d.total} koin di Indodax · \${d.scanned} kandidat dianalisis · \${new Date(d.t).toLocaleTimeString('id-ID')}\`; drawRek(); if (view === 'pasar') drawMarket(); }
+  try { const d = await api('/api?r=scan&limit=80' + (force ? '&t=' + Date.now() : '')); S = d.results; $('rekinfo').textContent = \`\${d.total} koin di Indodax · \${d.scanned} kandidat dianalisis · \${new Date(d.t).toLocaleTimeString('id-ID')}\`; drawRek(); if (view === 'pasar') drawMarket(); if (view === 'port') drawPort(); }
   catch (e) { $('rekinfo').innerHTML = \`<span class="dn">\${e.message}</span>\`; }
 }
 function allocate(picks) {
@@ -342,7 +350,7 @@ function drawMarket(reset) {
 
 // ---------- Detail ----------
 const ema = (a, n) => { const k = 2 / (n + 1); let e = a[0]; return a.map((x, i) => i ? (e = x * k + e * (1 - k)) : e); };
-async function openCoin(pair) { cur = pair; show('det'); $('dname').textContent = pair.split('_')[0].toUpperCase(); $('dnews').innerHTML = '<span class="mut">Memuat…</span>'; await loadDet(true); loadNews(); }
+async function openCoin(pair) { cur = pair; show('det'); drawDpos(); liveHarga(); $('dname').textContent = pair.split('_')[0].toUpperCase(); $('dnews').innerHTML = '<span class="mut">Memuat…</span>'; await loadDet(true); loadNews(); }
 function tfBar() { $('tfs').innerHTML = [['15', '15m'], ['60', '1j'], ['240', '4j'], ['1D', '1H']].map(([k, l]) => \`<button class="\${k === tf ? 'on' : ''}" onclick="tf='\${k}';loadDet(true)">\${l}</button>\`).join(''); }
 async function loadDet(fit) {
   if (!cur) return; tfBar();
@@ -396,9 +404,45 @@ async function loadNews() {
 const pos = () => JSON.parse(localStorage.getItem('pos') || '[]'), savePos = a => localStorage.setItem('pos', JSON.stringify(a));
 function addPos(sl, tp1) {
   const buy = parseFloat($('pb').value), r = parseFloat($('pr').value); if (!(buy > 0 && r > 0)) return alert('Isi harga beli dan jumlah uang.');
-  const a = pos(); a.push({ id: Date.now(), pair: cur, sym: cur.split('_')[0].toUpperCase(), buy, rp: r, sl, tp1, t: Math.floor(Date.now() / 1000), peak: buy }); savePos(a); show('port');
+  const a = pos(); a.push({ id: Date.now(), pair: cur, sym: cur.split('_')[0].toUpperCase(), buy, rp: r, sl, tp1, sig: $('dbadge').textContent, t: Math.floor(Date.now() / 1000), peak: buy }); savePos(a); drawDpos(); liveHarga(); $('dpos').scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
-const delPos = id => { savePos(pos().filter(x => x.id !== id)); drawPort(); };
+// ---------- Performa ----------
+const hist = () => JSON.parse(localStorage.getItem('hist') || '[]'), saveHist = a => localStorage.setItem('hist', JSON.stringify(a));
+let pchart, pline;
+async function sellPos(id) {
+  let p = pos().find(x => x.id === id); if (!p) return;
+  let d; try { d = await api('/api?r=coin&pair=' + p.pair + '&tf=60'); } catch (e) { return alert('Harga belum bisa diambil, coba lagi.'); }
+  const sell = d.buy > 0 ? d.buy : d.price;
+  if (!confirm('Jual ' + p.sym + ' di harga ' + rp(sell) + '?')) return;
+  p = pos().find(x => x.id === id); if (!p) return;
+  const pnl = p.rp * (1 - FEE) / p.buy * sell * (1 - FEE) - p.rp;
+  const why = sell <= p.sl ? 'Kena stop loss' : sell >= p.tp1 ? 'Kena target' : 'Jual manual';
+  const h = hist(); h.push({ ...p, sell, pnl, why, out: Math.floor(Date.now() / 1000) }); saveHist(h);
+  savePos(pos().filter(x => x.id !== id)); show('perf');
+}
+const delHist = id => { if (confirm('Hapus catatan ini?')) { saveHist(hist().filter(x => x.id !== id)); drawPerf(); } };
+const uang = n => (n < 0 ? '−' : '+') + Rp(Math.abs(n));
+const delPos = id => { if (confirm('Hapus posisi ini tanpa dicatat ke Performa?')) { savePos(pos().filter(x => x.id !== id)); drawPort(); drawDpos(); } };
+const hari = x => new Date(x.out * 1000).toLocaleDateString('sv-SE');
+const delDay = day => { if (confirm('Hapus semua catatan tanggal ' + day + '?')) { saveHist(hist().filter(x => hari(x) !== day)); drawPerf(); } };
+const delAll = () => { if (confirm('Hapus SEMUA riwayat performa?')) { saveHist([]); drawPerf(); } };
+function drawPerf() {
+  const h = hist(), sum = a => a.reduce((s, x) => s + x.pnl, 0), days = {};
+  h.forEach(x => (days[hari(x)] = days[hari(x)] || []).push(x));
+  const today = days[new Date().toLocaleDateString('sv-SE')] || [];
+  const win = a => a.filter(x => x.pnl > 0), n = (a, w) => a.filter(x => x.why === w).length + ' kali';
+  const rate = a => a.length ? Math.round(win(a).length / a.length * 100) + '% dari ' + a.length : '–';
+  const box = (judul, a) => \`<div style="margin-top:14px"><b>\${judul}</b><div class="grid">\${lv('Untung/rugi bersih', uang(sum(a)), cl(sum(a)))}\${lv('Menang', rate(a))}\${lv('Total untung', uang(sum(win(a))), 'up')}\${lv('Total rugi', uang(sum(a) - sum(win(a))), 'dn')}\${lv('Kena target', n(a, 'Kena target'), 'up')}\${lv('Kena stop loss', n(a, 'Kena stop loss'), 'dn')}</div></div>\`;
+  $('pstat').innerHTML = box('Hari ini', today) + box('Semua waktu', h);
+  const keys = Object.keys(days).sort();
+  $('phist').innerHTML = keys.length ? [...keys].reverse().map(k => \`<div style="margin-top:14px"><div class="row sp"><b>\${new Date(k + 'T00:00').toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'short' })}</b><b class="\${cl(sum(days[k]))}">\${uang(sum(days[k]))}</b><button onclick="delDay('\${k}')">Hapus hari</button></div>\` + [...days[k]].reverse().map(x => \`<div class="f"><div class="row sp"><span>\${x.sym} · \${x.why}</span><b class="\${cl(x.pnl)}">\${uang(x.pnl)} (\${pc(x.pnl / x.rp * 100)})</b></div><div class="row sp"><small class="mut">Beli \${rp(x.buy)} → jual \${rp(x.sell)} · modal \${Rp(x.rp)}</small><button onclick="delHist(\${x.id})">Hapus</button></div></div>\`).join('') + '</div>').join('') + '<button style="width:100%;margin-top:12px" onclick="delAll()">Hapus semua riwayat</button>' : '<div class="mut">Belum ada. Jual posisi dari tab Portofolio, hasilnya muncul di sini.</div>';
+  if (!pchart) {
+    pchart = LightweightCharts.createChart($('pchart'), { autoSize: true, layout: { background: { color: '#101824' }, textColor: '#8796aa' }, grid: { vertLines: { visible: false }, horzLines: { color: '#182333' } }, timeScale: { timeVisible: true } });
+    pline = pchart.addHistogramSeries({ priceFormat: { type: 'price', precision: 0, minMove: 1 } });
+  }
+  const data = keys.map(k => ({ time: k, value: Math.round(sum(days[k])), color: sum(days[k]) < 0 ? '#fb7185' : '#34d399' }));
+  pline.setData(data); pchart.timeScale().fitContent();
+}
 function exitStatus(p, d) {
   const a = d.a, price = d.buy > 0 ? d.buy : d.price; // harga jual realistis = bid
   const hi = Math.max(p.peak || p.buy, ...d.candles60.filter(x => x.t >= p.t).map(x => x.h)); p.peak = hi;
@@ -411,6 +455,30 @@ function exitStatus(p, d) {
   return ['HOLD', trailOn ? \`Profit berjalan. Trailing stop \${rp(trail)}.\` : 'Tahan. Stop loss ' + rp(p.sl)];
 }
 async function pollPos() { const a = pos(); await Promise.all([...new Set(a.map(x => x.pair))].map(async pr => { try { P[pr] = await api(\`/api?r=coin&pair=\${pr}&tf=60\`); } catch (e) {} })); savePos(a); drawPort(); }
+// hasil (Rp) bila posisi dijual di harga tertentu, sudah dipotong biaya beli & jual
+const hasil = (p, h) => p.rp * (1 - FEE) / p.buy * h * (1 - FEE) - p.rp;
+const duit = n => (n < 0 ? 'rugi ' : 'untung ') + Rp(Math.abs(n));
+let jamHarga = '', liveBusy = false, T = {};
+// untung/rugi langsung di halaman koin
+function drawDpos() {
+  const a = pos().filter(x => x.pair === cur);
+  $('dpos').hidden = !a.length;
+  $('dpos').innerHTML = a.map(p => {
+    const now = T[p.pair] || (P[p.pair] && P[p.pair].buy);
+    if (!now) return \`<div class="f"><b>Posisi \${p.sym}</b><div class="mut">Mengambil harga…</div></div>\`;
+    const n = hasil(p, now);
+    return \`<div class="f"><div class="mut">Anda beli \${Rp(p.rp)} di \${rp(p.buy)} · sekarang \${rp(now)}</div><div class="\${cl(n)}" style="font-size:28px;font-weight:800">\${duit(n)}</div><div class="\${cl(n)}">\${pc(n / p.rp * 100)} · uang kembali \${Rp(p.rp + n)}</div>\${now <= p.sl ? '<div class="dn"><b>Stop loss kena. Jual di Indodax.</b></div>' : now >= p.tp1 ? '<div class="up"><b>Target 1 tercapai.</b></div>' : ''}<small class="mut">\${jamHarga}</small><div class="row" style="margin-top:6px"><button onclick="sellPos(\${p.id})">Sudah saya jual</button><button onclick="delPos(\${p.id})">Hapus</button></div></div>\`;
+  }).join('');
+}
+async function liveHarga() {
+  if (liveBusy || !(view === 'port' ? pos().length : view === 'det' && pos().some(x => x.pair === cur))) return;
+  liveBusy = true;
+  try {
+    const t = await api('/api?r=price');
+    T = t; Object.keys(P).forEach(k => { if (t[k] > 0) P[k].buy = t[k]; });
+    jamHarga = new Date().toLocaleTimeString('id-ID'); view === 'det' ? drawDpos() : drawPort();
+  } catch (e) { jamHarga = 'gagal diperbarui, harga mungkin lama'; if (view === 'det') drawDpos(); } finally { liveBusy = false; }
+}
 function drawPort() {
   const a = pos(); if (!a.length) { $('plist').innerHTML = '<div class="card mut">Belum ada posisi. Buka koin lalu pilih "Saya sudah beli koin ini".</div>'; return; }
   $('plist').innerHTML = a.map(p => {
@@ -419,8 +487,12 @@ function drawPort() {
     if (['JUAL', 'TP'].includes(st) && lastSt[p.id] !== st) { notify(\`\${p.sym}: \${st === 'JUAL' ? 'JUAL SEKARANG' : 'AMBIL PROFIT'}\`, msg); }
     lastSt[p.id] = st;
     return \`<div class="card"><div class="row sp"><div><b class="big">\${p.sym}</b><div class="mut">Beli \${rp(p.buy)} · modal \${Rp(p.rp)}</div></div><span class="badge \${st === 'HOLD' ? 'HOLD' : st}">\${st === 'JUAL' ? 'JUAL' : st === 'TP' ? 'AMBIL PROFIT' : st === 'WARN' ? 'WASPADA' : 'TAHAN'}</span></div>
-      <div class="grid">\${lv('Harga sekarang', rp(bid))}\${lv('Untung/rugi', pc(pnl / p.rp * 100) + ' · ' + (pnl >= 0 ? '+' : '−') + Rp(Math.abs(pnl)), cl(pnl))}\${lv('Stop loss', rp(p.sl), 'dn')}\${lv('Target 1', rp(p.tp1), 'up')}</div>
-      <div style="margin-top:8px">\${msg}</div><div class="row" style="margin-top:8px"><button onclick="openCoin('\${p.pair}')">Detail</button><button onclick="if(confirm('Hapus dari portofolio? (sudah dijual di Indodax)'))delPos(\${p.id})">Sudah saya jual</button></div></div>\`;
+      <div style="margin-top:12px" class="mut">Uang Anda sekarang</div><div class="big \${cl(pnl)}" style="font-size:28px">\${Rp(val)}</div>
+      <div class="grid">\${lv('Untung', 'Rp ' + Math.round(Math.max(pnl, 0)).toLocaleString('id-ID'), pnl > 0 ? 'up' : '')}\${lv('Rugi', 'Rp ' + Math.round(Math.max(-pnl, 0)).toLocaleString('id-ID'), pnl < 0 ? 'dn' : '')}</div>
+      <small class="mut">Harga \${rp(bid)} (\${pc(pnl / p.rp * 100)})\${jamHarga ? ' · ' + jamHarga : ''}</small>
+      <div class="grid">\${lv('Stop loss', rp(p.sl), 'dn')}\${lv('Target 1', rp(p.tp1), 'up')}</div>
+      <div class="grid">\${lv('Kalau kena stop ' + rp(p.sl), duit(hasil(p, p.sl)), cl(hasil(p, p.sl)))}\${lv('Kalau sampai target ' + rp(p.tp1), duit(hasil(p, p.tp1)), cl(hasil(p, p.tp1)))}\${lv('Balik modal di harga', rp(p.buy / (1 - FEE) ** 2))}</div>
+      <div style="margin-top:8px">\${msg}</div><div class="row" style="margin-top:8px"><button onclick="openCoin('\${p.pair}')">Detail</button><button onclick="sellPos(\${p.id})">Sudah saya jual</button><button onclick="delPos(\${p.id})">Hapus</button></div></div>\`;
   }).join('');
 }
 function askNotif() { if ('Notification' in window) Notification.requestPermission().then(r => alert(r === 'granted' ? 'Alarm aktif. Biarkan tab ini terbuka.' : 'Notifikasi ditolak browser.')); }
@@ -432,7 +504,7 @@ function notify(t, b) {
 document.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[role=button]')) { e.preventDefault(); e.target.click(); } });
 runScan(); loadMarket();
 setInterval(loadMarket, 15000); setInterval(() => view === 'det' && loadDet(false), 20000);
-setInterval(() => pos().length && pollPos(), 30000); setInterval(() => runScan(), 180000); setInterval(quickScan, 15000);
+setInterval(() => pos().length && pollPos(), 30000); setInterval(() => runScan(), 180000); setInterval(quickScan, 15000); setInterval(liveHarga, 5000);
 if (pos().length) pollPos();
 </script>
 </body>
@@ -470,6 +542,7 @@ async function handler(req, res) {
     if (r === 'icon') { res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=86400' }); return res.end(ICON); }
     if (r === 'logo') return send(200, LOGO, 'image/svg+xml', 'public, max-age=86400');
     if (r === 'market') return send(200, { t: Date.now(), coins: await market() }, 'application/json', 's-maxage=10, stale-while-revalidate=20');
+    if (r === 'price') { const t = (await jget('/api/ticker_all')).tickers || {}; return send(200, Object.fromEntries(Object.entries(t).map(([k, v]) => [k, +v.buy])), 'application/json', 'no-store'); }
     if (r === 'news') return send(200, await news(String(q.q || 'crypto').slice(0, 100)), 'application/json', 's-maxage=300, stale-while-revalidate=600');
     if (r === 'scan') {
       const limit = Math.min(+q.limit || 70, 120), coins = (await market()).filter(c => !c.maint && c.price > 0), liq = coins.filter(c => c.vol >= MINVOL);
