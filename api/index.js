@@ -113,7 +113,7 @@ function analyze(cs, tk) {
   add('Struktur', (bo ? 10 : 0) + (hl ? 5 : 0), 10, [bo ? 'tembus high 20 jam' : '', hl ? 'higher low' : ''].filter(Boolean).join(', ') || 'belum ada breakout');
   score = Math.min(score, 100);
   // level
-  const entryHi = P, entryLo = P - .4 * A, stop = Math.min(swingLow, entryLo - 1.5 * A) - .1 * A, risk = P - stop, stopPct = risk / P * 100;
+  const entryHi = P, entryLo = P - .4 * A, stop = Math.max(Math.min(swingLow, entryLo - 1.5 * A) - .1 * A, P * .8), risk = P - stop, stopPct = risk / P * 100;
   const tp1 = P + 1.5 * risk, tp2 = P + 3 * risk, tp1Pct = (tp1 / P - 1) * 100, tp2Pct = (tp2 / P - 1) * 100;
   // penalti
   const pen = (k, p) => { pens.push({ k, p }); score += p; };
@@ -127,10 +127,14 @@ function analyze(cs, tk) {
   if (cs.length >= 200 && c[n] < e200[n] && e20[n] < e50[n]) pen('Di bawah EMA200 dan tren turun', -10);
   score = Math.max(0, Math.round(score));
   const tradeable = !(tk.spread != null && tk.spread > 6) && tk.vol >= MINVOL / 2;
-  const signal = !tradeable ? 'HOLD' : score >= 70 ? 'STRONG BUY' : score >= 55 ? 'BUY' : 'HOLD';
+  // filter RSI + risiko
+  const rsiSehat = r >= 40 && r <= 65 && r > r3;
+  const risiko = r > 68 ? `RSI ${r.toFixed(0)} terlalu panas` : r < 40 && r <= r3 ? `RSI ${r.toFixed(0)} masih turun` : stopPct > 15 ? `jarak stop ${stopPct.toFixed(0)}% terlalu lebar` : ch24 > 30 ? `sudah naik ${ch24.toFixed(0)}% dalam 24 jam` : tk.spread != null && tk.spread > 3 ? `spread ${tk.spread.toFixed(1)}% terlalu lebar` : '';
+  const signal = !tradeable || risiko ? 'HOLD' : score >= 70 ? 'STRONG BUY' : score >= 55 || (score >= 50 && rsiSehat) ? 'BUY' : 'HOLD';
   const setup = bo || brk ? 'Breakout' : e20[n] > e50[n] && Math.abs(P - e20[n]) < .6 * A ? 'Pullback ke EMA20' : r < 45 && r > r3 ? 'Rebound / reversal' : e20[n] > e50[n] ? 'Ikut tren naik' : 'Belum ada setup';
   let hold = '';
   if (signal === 'HOLD') hold = !tradeable ? 'Likuiditas buruk, susah jual kembali. Lewati.' : r > 70 ? `Harga sudah panas. Tunggu turun ke sekitar ${e20[n].toPrecision(4)} (EMA20).` : e20[n] < e50[n] ? `Tren masih turun. Pertimbangkan beli bila tembus ${hh20.toPrecision(4)} disertai volume.` : `Tunggu konfirmasi: tembus ${hh20.toPrecision(4)} dengan volume atau MACD cross naik.`;
+  if (signal === 'HOLD' && tradeable && risiko) hold = `Jangan beli dulu: ${risiko}.`;
   return {
     ok: true, score, signal, setup, tradeable, baru: cs.length < 200, entryLo, entryHi, stop, stopPct, tp1, tp2, tp1Pct, tp2Pct, hold,
     factors, pens, ind: { rsi: r, macdH: H[n], e20: e20[n], e50: e50[n], atr: A, atrPct, bbPct: pb, volRatio: vr, spread: tk.spread, ch24 },
@@ -216,7 +220,7 @@ a{color:#8be4f5;text-decoration:none}a:hover{text-decoration:underline}ul{list-s
     <div class="card hero"><div class="row sp"><h1>Rekomendasi beli</h1><button onclick="runScan(true)">Pindai ulang</button></div>
       <div class="mut" id="rekinfo">Memindai…</div>
       <details style="margin-top:6px"><summary>Cara kerja pemindai</summary>
-        <div class="mut" style="margin-top:6px">1) Ambil seluruh koin IDR di Indodax. 2) Buang yang sedang maintenance. 3) Pilih kandidat likuid dengan volume terbesar dan momentum 24 jam / 7 hari terkuat. 4) Tiap kandidat dianalisis dari 240 candle 1 jam dengan 7 faktor: Tren (EMA20/50, tren 4 jam), RSI, MACD, StochRSI, Bollinger (squeeze/breakout), Volume + OBV, dan Struktur harga (breakout, higher low). 5) Dikurangi penalti: spread lebar, volume tipis, sudah pump &gt;40%, terlalu jauh dari EMA20, stop loss terlalu lebar. 6) Skor 0-100: ≥70 STRONG BUY, ≥55 BUY, di bawahnya HOLD. Koin lain tetap tampil di tab Pasar dan dianalisis saat dibuka.</div></details></div>
+        <div class="mut" style="margin-top:6px">1) Ambil seluruh koin IDR di Indodax. 2) Buang yang sedang maintenance. 3) Pilih kandidat likuid dengan volume terbesar dan momentum 24 jam / 7 hari terkuat. 4) Tiap kandidat dianalisis dari 240 candle 1 jam dengan 7 faktor: Tren (EMA20/50, tren 4 jam), RSI, MACD, StochRSI, Bollinger (squeeze/breakout), Volume + OBV, dan Struktur harga (breakout, higher low). 5) Dikurangi penalti: spread lebar, volume tipis, sudah pump &gt;40%, terlalu jauh dari EMA20, stop loss terlalu lebar. 6) Skor 0-100: ≥70 STRONG BUY, ≥55 BUY (atau ≥50 bila RSI 40–65 dan naik), selain itu HOLD. BUY ditahan bila RSI di atas 68, RSI lemah dan masih turun, jarak stop di atas 15%, naik di atas 30% sehari, atau spread di atas 3%. Stop loss maksimal 20%. Koin lain tetap tampil di tab Pasar dan dianalisis saat dibuka.</div></details></div>
     <div id="picks"></div>
     <div class="card" id="watch" hidden></div>
   </section>
@@ -329,7 +333,7 @@ function drawMarket(reset) {
   [['buy', 'BUY'], ['siap', 'Siap-siap'], ['hold', 'HOLD'], ['all', 'Semua']].forEach(([k, l]) => $('g-' + k).textContent = l + ' ' + n[k]);
   if (!t && grp !== 'all') L = L.filter(c => groupOf(sa[c.pair]) === grp);
   L.sort((a, b) => sortKey === 'score' ? sc(b) - sc(a) : ((b[sortKey] ?? -1e9) - (a[sortKey] ?? -1e9)));
-  $('minfo').textContent = !S.length ? 'Sedang memindai sinyal…' : \`\${L.length} koin · \${!t && grp === 'siap' ? 'skor 45–54, belum waktunya beli' : 'harga dari Indodax'}\`;
+  $('minfo').textContent = !S.length ? 'Sedang memindai sinyal…' : \`\${L.length} koin · \${!t && grp === 'siap' ? 'belum memenuhi syarat beli' : 'harga dari Indodax'}\`;
   $('mlist').innerHTML = !L.length ? '<div class="mut">Belum ada koin di kelompok ini.</div>' : L.slice(0, shown).map(c => {
     const s = sa[c.pair], b = s && s.a.ok ? \`<span class="badge \${s.a.signal === 'STRONG BUY' ? 'SB' : s.a.signal}">\${groupOf(s) === 'siap' ? 'SIAP-SIAP' : s.a.signal}</span>\` : '<span class="mut">–</span>';
     return \`<div class="coin" role="button" tabindex="0" onclick="openCoin('\${c.pair}')"><div><b>\${c.sym}</b> <small>\${c.name}</small><br><small>Vol \${(c.vol / 1e6).toFixed(0)} jt</small></div><div style="text-align:right">\${rp(c.price)}<br><small class="\${cl(c.ch24)}">\${pc(c.ch24)}</small></div>\${b}</div>\`;
@@ -399,7 +403,7 @@ function exitStatus(p, d) {
   const a = d.a, price = d.buy > 0 ? d.buy : d.price; // harga jual realistis = bid
   const hi = Math.max(p.peak || p.buy, ...d.candles60.filter(x => x.t >= p.t).map(x => x.h)); p.peak = hi;
   const A = a.ok ? a.ind.atr : 0, trailOn = hi >= p.buy + (p.tp1 - p.buy) * .6, trail = hi - 1.5 * A;
-  if (price <= p.sl) return ['JUAL', 'Stop loss kena. Jual sekarang di Indodax.'];
+  if (price <= Math.max(p.sl, p.buy * .8)) return ['JUAL', 'Stop loss kena. Jual sekarang di Indodax.'];
   if (trailOn && A && price <= trail) return ['JUAL', \`Trailing stop kena (\${rp(trail)}). Amankan profit, jual.\`];
   if (a.ok && a.exit.bear) return ['JUAL', 'Tren berbalik turun (EMA20<EMA50, MACD negatif). Jual.'];
   if (price >= p.tp1) return ['TP', \`Target 1 tercapai. Jual ±50%, geser stop ke harga beli (\${rp(p.buy)}).\`];
