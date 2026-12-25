@@ -159,7 +159,7 @@ const HTML = `<!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#0b0f14">
-<title>Micin Radar</title>
+<title>CUANEX · Crypto Radar</title>
 <link rel="icon" type="image/svg+xml" href="/api?r=logo">
 <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
 <style>
@@ -195,7 +195,7 @@ a{color:#60a5fa;text-decoration:none}ul{list-style:none;margin:0;padding:0}li.n{
 </head>
 <body>
 <header>
-  <div class="row" style="gap:8px;flex-wrap:nowrap"><img src="/api?r=logo" width="30" height="30" alt=""><b>Micin Radar</b></div>
+  <div class="row" style="gap:9px;flex-wrap:nowrap"><img src="/api?r=logo" width="34" height="34" alt=""><div style="line-height:1.1"><b style="font-size:19px;font-weight:800;letter-spacing:.5px;background:linear-gradient(90deg,#4ade80,#22d3ee);-webkit-background-clip:text;background-clip:text;color:transparent">CUANEX</b><div style="font-size:9px;letter-spacing:1.5px;color:var(--mut)">CRYPTO RADAR</div></div></div>
   <div style="width:150px"><label>Modal (Rp)</label><input id="budget" inputmode="numeric" onchange="setBudget(this.value)"></div>
 </header>
 <div class="wrap">
@@ -398,22 +398,19 @@ if (pos().length) pollPos();
 
 const LOGO = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
   <defs>
-    <radialGradient id="glow" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#22c55e" stop-opacity=".38"/><stop offset="1" stop-color="#22c55e" stop-opacity="0"/></radialGradient>
-    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fde68a"/><stop offset="1" stop-color="#f59e0b"/></linearGradient>
-    <linearGradient id="sweep" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#22c55e" stop-opacity=".05"/><stop offset="1" stop-color="#22c55e" stop-opacity=".55"/></linearGradient>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#111c33"/><stop offset="1" stop-color="#050912"/></linearGradient>
+    <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4ade80"/><stop offset="1" stop-color="#06b6d4"/></linearGradient>
+    <linearGradient id="bar" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#16a34a"/><stop offset="1" stop-color="#bef264"/></linearGradient>
+    <radialGradient id="gl" cx="30%" cy="25%" r="80%"><stop offset="0" stop-color="#22d3ee" stop-opacity=".22"/><stop offset="1" stop-color="#22d3ee" stop-opacity="0"/></radialGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fef08a"/><stop offset="1" stop-color="#f59e0b"/></linearGradient>
   </defs>
-  <rect width="512" height="512" rx="112" fill="#0b0f14"/>
-  <circle cx="256" cy="256" r="200" fill="url(#glow)"/>
-  <g fill="none" stroke="#22c55e" stroke-width="6" opacity=".55">
-    <circle cx="256" cy="256" r="190"/><circle cx="256" cy="256" r="130"/><circle cx="256" cy="256" r="72"/>
-    <path d="M256 66V446M66 256H446" stroke-width="4" opacity=".6"/>
-  </g>
-  <path d="M256 256 L256 66 A190 190 0 0 1 390.4 121.6 Z" fill="url(#sweep)"/>
-  <path d="M256 256 L256 66" stroke="#4ade80" stroke-width="7" stroke-linecap="round"/>
-  <circle cx="352" cy="160" r="26" fill="#22c55e" opacity=".25"/><circle cx="352" cy="160" r="13" fill="#4ade80"/>
-  <circle cx="256" cy="256" r="64" fill="url(#gold)" stroke="#b45309" stroke-width="8"/>
-  <circle cx="256" cy="256" r="48" fill="none" stroke="#b45309" stroke-width="4" opacity=".55"/>
-  <path d="M256 220 L290 258 H270 V294 H242 V258 H222 Z" fill="#7c2d12"/>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <rect width="512" height="512" rx="112" fill="url(#gl)"/>
+  <path d="M370.9 159.6A150 150 0 1 0 370.9 352.4" fill="none" stroke="url(#ring)" stroke-width="58" stroke-linecap="round"/>
+  <g stroke="#a3e635" stroke-width="7" stroke-linecap="round"><path d="M209 262V340"/><path d="M256 222V322"/><path d="M303 176V300"/></g>
+  <g fill="url(#bar)"><rect x="194" y="280" width="30" height="46" rx="7"/><rect x="241" y="242" width="30" height="64" rx="7"/><rect x="288" y="198" width="30" height="86" rx="7"/></g>
+  <circle cx="404" cy="256" r="30" fill="#f59e0b" opacity=".22"/>
+  <circle cx="404" cy="256" r="19" fill="url(#gold)" stroke="#b45309" stroke-width="4"/>
 </svg>`;
 
 async function handler(req, res) {
