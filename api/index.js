@@ -158,70 +158,81 @@ const HTML = `<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#0b0f14">
+<meta name="theme-color" content="#080d14">
 <title>CUANEX · Crypto Radar</title>
 <link rel="icon" type="image/svg+xml" href="/api?r=logo">
 <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap">
 <style>
-:root{--bg:#0b0f14;--card:#141a22;--line:#27303b;--tx:#e6edf3;--mut:#8b98a5;--up:#22c55e;--dn:#ef4444;--warn:#f59e0b;--ac:#3b82f6}
+:root{color-scheme:dark;--bg:#080d14;--card:#101824;--in:#0a111b;--line:#1e2a3a;--tx:#eaf1f8;--mut:#8796aa;--up:#34d399;--dn:#fb7185;--warn:#fbbf24;--ac:#22d3ee;--grad:linear-gradient(135deg,#4ade80,#22d3ee)}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.45 system-ui,sans-serif;padding-bottom:calc(68px + env(safe-area-inset-bottom))}
-header{position:sticky;top:0;z-index:10;background:var(--bg);border-bottom:1px solid var(--line);padding:calc(8px + env(safe-area-inset-top)) 12px 8px;display:flex;gap:8px;align-items:center;justify-content:space-between}
-header b{font-size:16px}header label{font-size:12px;color:var(--mut)}
-input,button{font:inherit;color:var(--tx);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:9px 11px}
-input{width:100%}button{cursor:pointer}button.on{background:var(--ac);border-color:var(--ac)}
-.wrap{max-width:860px;margin:0 auto;padding:10px;display:grid;gap:10px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px}
+body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.5 'Plus Jakarta Sans',system-ui,sans-serif;font-variant-numeric:tabular-nums;padding-bottom:calc(96px + env(safe-area-inset-bottom))}
+header{position:sticky;top:0;z-index:10;background:rgba(8,13,20,.82);backdrop-filter:blur(14px);border-bottom:1px solid var(--line);padding:calc(10px + env(safe-area-inset-top)) max(16px,calc(50% - 544px)) 10px;display:flex;gap:12px;align-items:center;justify-content:space-between}
+.brand{display:flex;gap:10px;align-items:center;font-size:19px;font-weight:800;letter-spacing:.3px}.brand small{display:block;font-size:11px;font-weight:500;color:var(--mut);letter-spacing:0}
+.modal{width:160px}.modal label{font-size:11px;color:var(--mut)}
+input,button{font:inherit;color:var(--tx);background:var(--in);border:1px solid var(--line);border-radius:10px;padding:9px 13px}
+input{width:100%}button{cursor:pointer;font-weight:600;transition:border-color .15s,background .15s}button:hover{border-color:var(--ac)}
+:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+button.on{background:var(--grad);border-color:transparent;color:#04131a}
+.wrap{max-width:1120px;margin:0 auto;padding:16px;display:grid;grid-template-columns:minmax(0,1fr);gap:14px;align-content:start}
+.card{min-width:0;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px}
+.hero{display:grid;gap:8px}.hero h1{margin:0;font-size:24px;line-height:1.2}
+#picks{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr))}
+.pick{cursor:pointer}.pick:hover{border-color:var(--ac)}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.sp{justify-content:space-between;flex-wrap:nowrap}
-.mut{color:var(--mut)}.up{color:var(--up)}.dn{color:var(--dn)}.big{font-size:18px}
-.badge{font-weight:800;padding:4px 10px;border-radius:8px;font-size:12px;white-space:nowrap;color:#fff}
-.SB{background:#16a34a}.BUY{background:#22c55e;color:#04210f}.HOLD{background:#374151}.JUAL{background:var(--dn)}.TP{background:var(--warn);color:#111}.WARN{background:#b45309}
-.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-top:10px}
-.cell{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:7px 9px}.cell span{display:block;font-size:11px;color:var(--mut)}.cell b{font-size:15px}
-.alloc{margin-top:10px;padding:9px;border-radius:10px;background:#0f2a1a;border:1px solid #14532d}
-.coin{display:flex;justify-content:space-between;align-items:center;padding:10px 4px;border-bottom:1px solid var(--line);cursor:pointer}
-.coin:last-child{border:0}.coin small{color:var(--mut)}
-.bar{height:6px;background:var(--bg);border-radius:4px;overflow:hidden;margin-top:3px}.bar i{display:block;height:100%;background:var(--ac)}
-.f{padding:6px 0;border-bottom:1px solid var(--line)}.f:last-child{border:0}
-#chart{height:300px}
-nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom);z-index:10}
-nav button{flex:1;border:0;border-radius:0;background:none;padding:13px 0;font-size:13px;color:var(--mut)}nav button.on{color:#60a5fa;font-weight:700;background:none}
+.mut{color:var(--mut)}.up{color:var(--up)}.dn{color:var(--dn)}.big{font-size:21px;font-weight:800}
+.badge{font-weight:800;padding:5px 11px;border-radius:99px;font-size:11px;white-space:nowrap}
+.SB{background:var(--grad);color:#04131a}.BUY{background:#123b2d;color:var(--up)}.HOLD{background:#1d2838;color:#b6c3d4}.JUAL{background:var(--dn);color:#22050a}.TP{background:var(--warn);color:#211600}.WARN{background:#4a3008;color:var(--warn)}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:12px}
+.cell{background:var(--in);border-radius:12px;padding:9px 11px}.cell span{display:block;font-size:11px;color:var(--mut)}.cell b{font-size:14px}
+.alloc{margin-top:12px;padding:11px 13px;border-radius:12px;background:#0c2622;border:1px solid #17493c}
+.coin{display:grid;grid-template-columns:minmax(0,1fr) auto 92px;gap:12px;align-items:center;padding:12px 8px;border-bottom:1px solid var(--line);border-radius:8px;cursor:pointer}
+#watch .coin{grid-template-columns:minmax(0,1fr) auto}.coin .badge,.coin>span{justify-self:end}
+.coin:hover{background:#152032}.coin:last-of-type{border-bottom:0}.coin small{color:var(--mut)}.coin small.up{color:var(--up)}.coin small.dn{color:var(--dn)}
+.bar{height:5px;background:#1d2838;border-radius:9px;overflow:hidden;margin:8px 0 4px}.bar i{display:block;height:100%;background:var(--grad)}
+.f{padding:9px 0;border-bottom:1px solid var(--line)}.f:last-child{border:0}
+.seg{margin-top:10px;flex-wrap:nowrap;overflow-x:auto}.seg button{white-space:nowrap}
+#chart{height:320px}
+nav{position:fixed;bottom:calc(12px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);width:min(440px,calc(100% - 24px));display:flex;gap:4px;padding:6px;background:rgba(16,24,36,.92);backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:20px;z-index:10}
+nav button{flex:1;border:0;background:none;padding:7px 0;font-size:12px;color:var(--mut)}nav button.on{background:#17303c;color:var(--ac)}
+nav svg{display:block;margin:0 auto 2px;width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 [hidden]{display:none!important}
-details summary{cursor:pointer;color:#60a5fa}
-.tag{font-size:11px;padding:1px 6px;border-radius:6px;margin-right:6px}.pos{background:#14532d}.neg{background:#7f1d1d}.neu{background:#2d3640}
-a{color:#60a5fa;text-decoration:none}ul{list-style:none;margin:0;padding:0}li.n{padding:8px 0;border-bottom:1px solid var(--line)}
-@media(min-width:700px){.grid{grid-template-columns:repeat(4,1fr)}#chart{height:380px}}
+details summary{cursor:pointer;color:var(--ac)}
+.tag{font-size:11px;padding:2px 8px;border-radius:99px;margin-right:8px}.pos{background:#123b2d}.neg{background:#4c1622}.neu{background:#1d2838}
+a{color:#8be4f5;text-decoration:none}a:hover{text-decoration:underline}ul{list-style:none;margin:0;padding:0}li.n{padding:11px 0;border-bottom:1px solid var(--line)}li.n:last-child{border:0}
+@media(min-width:800px){#chart{height:420px}#v-det{grid-template-columns:minmax(0,3fr) minmax(0,2fr)}#v-det>:first-child{grid-column:1/-1}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
 <body>
 <header>
-  <div class="row" style="gap:9px;flex-wrap:nowrap"><img src="/api?r=logo" width="34" height="34" alt=""><div style="line-height:1.1"><b style="font-size:19px;font-weight:800;letter-spacing:.5px;background:linear-gradient(90deg,#4ade80,#22d3ee);-webkit-background-clip:text;background-clip:text;color:transparent">CUANEX</b><div style="font-size:9px;letter-spacing:1.5px;color:var(--mut)">CRYPTO RADAR</div></div></div>
-  <div style="width:150px"><label>Modal (Rp)</label><input id="budget" inputmode="numeric" onchange="setBudget(this.value)"></div>
+  <div class="brand"><img src="/api?r=logo" width="38" height="38" alt=""><div>CUANEX<small>Crypto radar Indodax</small></div></div>
+  <div class="modal"><label for="budget">Modal (Rp)</label><input id="budget" inputmode="numeric" onchange="setBudget(this.value)"></div>
 </header>
 <div class="wrap">
-  <section id="v-rek" class="wrap" style="padding:0">
-    <div class="card"><div class="row sp"><b>🔥 Rekomendasi beli</b><button onclick="runScan(true)">Pindai ulang</button></div>
+  <section id="v-rek" class="wrap">
+    <div class="card hero"><div class="row sp"><h1>Rekomendasi beli</h1><button onclick="runScan(true)">Pindai ulang</button></div>
       <div class="mut" id="rekinfo">Memindai…</div>
       <details style="margin-top:6px"><summary>Cara kerja pemindai</summary>
         <div class="mut" style="margin-top:6px">1) Ambil seluruh koin IDR di Indodax. 2) Buang yang sedang maintenance. 3) Pilih kandidat likuid dengan volume terbesar dan momentum 24 jam / 7 hari terkuat. 4) Tiap kandidat dianalisis dari 240 candle 1 jam dengan 7 faktor: Tren (EMA20/50, tren 4 jam), RSI, MACD, StochRSI, Bollinger (squeeze/breakout), Volume + OBV, dan Struktur harga (breakout, higher low). 5) Dikurangi penalti: spread lebar, volume tipis, sudah pump &gt;40%, terlalu jauh dari EMA20, stop loss terlalu lebar. 6) Skor 0-100: ≥70 STRONG BUY, ≥55 BUY, di bawahnya HOLD. Koin lain tetap tampil di tab Pasar dan dianalisis saat dibuka.</div></details></div>
-    <div id="picks" class="wrap" style="padding:0"></div>
+    <div id="picks"></div>
     <div class="card" id="watch" hidden></div>
   </section>
 
-  <section id="v-pasar" hidden class="wrap" style="padding:0">
+  <section id="v-pasar" hidden class="wrap">
     <div class="card"><input id="q" placeholder="Cari koin (opsional): PEPE, DOGE…" oninput="drawMarket(true)">
-      <div class="row" style="margin-top:8px"><button id="s-vol" class="on" onclick="sortM('vol')">Volume</button><button id="s-ch24" onclick="sortM('ch24')">Naik 24j</button><button id="s-ch7" onclick="sortM('ch7')">Naik 7h</button><button id="s-score" onclick="sortM('score')">Skor</button></div>
+      <div class="row seg"><button id="s-vol" class="on" onclick="sortM('vol')">Volume</button><button id="s-ch24" onclick="sortM('ch24')">Naik 24j</button><button id="s-ch7" onclick="sortM('ch7')">Naik 7h</button><button id="s-score" onclick="sortM('score')">Skor</button></div>
       <div class="mut" id="minfo" style="margin-top:6px"></div></div>
     <div class="card" id="mlist"></div>
   </section>
 
-  <section id="v-port" hidden class="wrap" style="padding:0">
+  <section id="v-port" hidden class="wrap">
     <div class="card"><div class="row sp"><b>💼 Posisi saya di Indodax</b><button onclick="askNotif()">🔔 Aktifkan alarm</button></div>
       <div class="mut">Catat koin yang Anda beli. Web memantau harga dan memberi tahu kapan harus jual manual di Indodax. Biarkan halaman ini terbuka.</div></div>
     <div id="plist" class="wrap" style="padding:0"></div>
   </section>
 
-  <section id="v-det" hidden class="wrap" style="padding:0">
+  <section id="v-det" hidden class="wrap">
     <div class="card"><div class="row sp"><button onclick="back()">← Kembali</button><span class="mut" id="dupd"></span></div>
       <div class="row sp" style="margin-top:8px"><div><b class="big" id="dname"></b><div><span class="big" id="dprice"></span> <b id="dch"></b></div></div><span id="dbadge" class="badge"></span></div></div>
     <div class="card" id="dsig"></div>
@@ -231,9 +242,9 @@ a{color:#60a5fa;text-decoration:none}ul{list-style:none;margin:0;padding:0}li.n{
   </section>
 </div>
 <nav>
-  <button id="n-rek" class="on" onclick="show('rek')">🔥<br>Rekomendasi</button>
-  <button id="n-pasar" onclick="show('pasar')">📊<br>Pasar</button>
-  <button id="n-port" onclick="show('port')">💼<br>Portofolio</button>
+  <button id="n-rek" class="on" onclick="show('rek')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 10-13h-7z"/></svg>Rekomendasi</button>
+  <button id="n-pasar" onclick="show('pasar')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M12 20V4M20 20v-7"/></svg>Pasar</button>
+  <button id="n-port" onclick="show('port')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h18v12H3zM8 8V4h8v4"/></svg>Portofolio</button>
 </nav>
 
 <script>
@@ -275,14 +286,14 @@ function drawRek() {
   const buys = S.filter(x => x.a.ok && x.a.tradeable && x.a.signal !== 'HOLD').slice(0, 3), al = allocate(buys);
   $('picks').innerHTML = buys.length ? al.map((p, i) => {
     const a = p.a;
-    return \`<div class="card" onclick="openCoin('\${p.pair}')"><div class="row sp"><div><b class="big">#\${i + 1} \${p.sym}</b> <span class="mut">\${p.name}</span><div class="mut">\${a.setup}\${a.baru ? ' · 🆕 koin baru' : ''}</div></div><span class="badge \${a.signal === 'STRONG BUY' ? 'SB' : 'BUY'}">\${a.signal}</span></div>
+    return \`<div class="card pick" role="button" tabindex="0" onclick="openCoin('\${p.pair}')"><div class="row sp"><div><b class="big">#\${i + 1} \${p.sym}</b> <span class="mut">\${p.name}</span><div class="mut">\${a.setup}\${a.baru ? ' · 🆕 koin baru' : ''}</div></div><span class="badge \${a.signal === 'STRONG BUY' ? 'SB' : 'BUY'}">\${a.signal}</span></div>
       <div class="bar"><i style="width:\${a.score}%"></i></div><div class="mut">Skor \${a.score}/100 · 24j <span class="\${cl(p.ch24)}">\${pc(p.ch24)}</span></div>
       <div class="grid">\${lv('Beli (limit)', rp(a.entryLo) + ' – ' + rp(a.entryHi))}\${lv('Stop loss', rp(a.stop) + ' (−' + a.stopPct.toFixed(1) + '%)', 'dn')}\${lv('Target 1', rp(a.tp1) + ' (' + pc(a.tp1Pct) + ')', 'up')}\${lv('Target 2', rp(a.tp2) + ' (' + pc(a.tp2Pct) + ')', 'up')}</div>
       <div class="alloc">💰 Beli <b>\${Rp(p.size)}</b> ≈ \${rp(p.qty)} \${p.sym}<br><small class="mut">Rugi maksimal jika kena stop loss ± \${Rp(p.loss)}</small></div></div>\`;
   }).join('') : \`<div class="card"><b>Belum ada sinyal BUY yang kuat saat ini.</b><div class="mut">Lebih baik menunggu daripada memaksa masuk. Pantau koin skor tertinggi di bawah.</div></div>\`;
   const w = S.filter(x => x.a.ok && !buys.includes(x)).slice(0, 6);
   $('watch').hidden = !w.length;
-  $('watch').innerHTML = '<b>👀 Pantauan (HOLD, skor tertinggi)</b>' + w.map(x => \`<div class="coin" onclick="openCoin('\${x.pair}')"><div><b>\${x.sym}</b> <small>\${x.a.setup}</small><div class="bar" style="width:120px"><i style="width:\${x.a.score}%"></i></div></div><div style="text-align:right">\${rp(x.price)}<br><small>skor \${x.a.score}</small></div></div>\`).join('');
+  $('watch').innerHTML = '<b>👀 Pantauan (HOLD, skor tertinggi)</b>' + w.map(x => \`<div class="coin" role="button" tabindex="0" onclick="openCoin('\${x.pair}')"><div><b>\${x.sym}</b> <small>\${x.a.setup}</small><div class="bar" style="max-width:140px"><i style="width:\${x.a.score}%"></i></div></div><div style="text-align:right">\${rp(x.price)}<br><small>skor \${x.a.score}</small></div></div>\`).join('');
 }
 
 // ---------- Pasar (semua koin) ----------
@@ -296,7 +307,7 @@ function drawMarket(reset) {
   $('minfo').textContent = \`\${L.length} koin · harga langsung dari Indodax\`;
   $('mlist').innerHTML = L.slice(0, shown).map(c => {
     const s = sa[c.pair], b = s && s.a.ok ? \`<span class="badge \${s.a.signal === 'STRONG BUY' ? 'SB' : s.a.signal}">\${s.a.signal === 'HOLD' ? 'HOLD' : s.a.signal}</span>\` : '<span class="mut">–</span>';
-    return \`<div class="coin" onclick="openCoin('\${c.pair}')"><div><b>\${c.sym}</b> <small>\${c.name}</small><br><small>Vol \${(c.vol / 1e6).toFixed(0)} jt</small></div><div style="text-align:right">\${rp(c.price)}<br><small class="\${cl(c.ch24)}">\${pc(c.ch24)}</small></div>\${b}</div>\`;
+    return \`<div class="coin" role="button" tabindex="0" onclick="openCoin('\${c.pair}')"><div><b>\${c.sym}</b> <small>\${c.name}</small><br><small>Vol \${(c.vol / 1e6).toFixed(0)} jt</small></div><div style="text-align:right">\${rp(c.price)}<br><small class="\${cl(c.ch24)}">\${pc(c.ch24)}</small></div>\${b}</div>\`;
   }).join('') + (L.length > shown ? \`<button style="width:100%;margin-top:8px" onclick="shown+=100;drawMarket()">Tampilkan 100 lagi (\${L.length - shown} sisa)</button>\` : '');
 }
 
@@ -325,16 +336,16 @@ async function loadDet(fit) {
 }
 function drawChart(d, a, fit) {
   if (!chart) {
-    chart = LightweightCharts.createChart($('chart'), { layout: { background: { color: '#141a22' }, textColor: '#8b98a5' }, grid: { vertLines: { color: '#1d2530' }, horzLines: { color: '#1d2530' } }, timeScale: { timeVisible: true, borderColor: '#27303b' }, rightPriceScale: { borderColor: '#27303b' }, autoSize: true });
-    cs = chart.addCandlestickSeries({ upColor: '#22c55e', downColor: '#ef4444', borderVisible: false, wickUpColor: '#22c55e', wickDownColor: '#ef4444' });
-    l20 = chart.addLineSeries({ color: '#3b82f6', lineWidth: 1, priceLineVisible: false }); l50 = chart.addLineSeries({ color: '#f59e0b', lineWidth: 1, priceLineVisible: false });
+    chart = LightweightCharts.createChart($('chart'), { layout: { background: { color: '#101824' }, textColor: '#8b98a5' }, grid: { vertLines: { color: '#182333' }, horzLines: { color: '#182333' } }, timeScale: { timeVisible: true, borderColor: '#1e2a3a' }, rightPriceScale: { borderColor: '#1e2a3a' }, autoSize: true });
+    cs = chart.addCandlestickSeries({ upColor: '#34d399', downColor: '#fb7185', borderVisible: false, wickUpColor: '#34d399', wickDownColor: '#fb7185' });
+    l20 = chart.addLineSeries({ color: '#22d3ee', lineWidth: 1, priceLineVisible: false }); l50 = chart.addLineSeries({ color: '#f59e0b', lineWidth: 1, priceLineVisible: false });
   }
   const off = 25200, c = d.candles, cl = c.map(x => x.c), e20 = ema(cl, 20), e50 = ema(cl, 50), pr = d.price < 1 ? 6 : d.price < 100 ? 3 : 0;
   cs.applyOptions({ priceFormat: { type: 'price', precision: pr, minMove: Math.pow(10, -pr) } });
   cs.setData(c.map(x => ({ time: x.t + off, open: x.o, high: x.h, low: x.l, close: x.c })));
   l20.setData(c.map((x, i) => ({ time: x.t + off, value: e20[i] }))); l50.setData(c.map((x, i) => ({ time: x.t + off, value: e50[i] })));
   lines.forEach(x => cs.removePriceLine(x)); lines = [];
-  if (a.ok && a.signal !== 'HOLD') [[a.entryHi, '#3b82f6', 'Beli'], [a.stop, '#ef4444', 'Stop'], [a.tp1, '#22c55e', 'T1'], [a.tp2, '#16a34a', 'T2']].forEach(([p, col, t]) => lines.push(cs.createPriceLine({ price: p, color: col, lineWidth: 1, lineStyle: 2, title: t })));
+  if (a.ok && a.signal !== 'HOLD') [[a.entryHi, '#22d3ee', 'Beli'], [a.stop, '#fb7185', 'Stop'], [a.tp1, '#34d399', 'T1'], [a.tp2, '#16a34a', 'T2']].forEach(([p, col, t]) => lines.push(cs.createPriceLine({ price: p, color: col, lineWidth: 1, lineStyle: 2, title: t })));
   if (fit) chart.timeScale().fitContent();
 }
 const POS = ['listing', 'partnership', 'upgrade', 'burn', 'rally', 'surge', 'ath', 'adopsi', 'etf', 'naik', 'melonjak', 'bullish', 'integrasi', 'meluncur'], NEG = ['hack', 'exploit', 'delist', 'lawsuit', 'gugatan', 'rug', 'scam', 'penipuan', 'ban', 'larangan', 'crash', 'dump', 'bearish', 'turun', 'anjlok', 'bobol', 'sec '];
@@ -387,6 +398,7 @@ function notify(t, b) {
   try { const c = new (window.AudioContext || window.webkitAudioContext)(), o = c.createOscillator(); o.connect(c.destination); o.frequency.value = 880; o.start(); setTimeout(() => o.stop(), 400); } catch (e) {}
 }
 
+document.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[role=button]')) { e.preventDefault(); e.target.click(); } });
 runScan(); loadMarket();
 setInterval(loadMarket, 15000); setInterval(() => view === 'det' && loadDet(false), 20000);
 setInterval(() => pos().length && pollPos(), 30000); setInterval(() => runScan(), 180000);
