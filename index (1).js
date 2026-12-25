@@ -1,0 +1,464 @@
+// Dipakai semua endpoint. Data: API publik Indodax (harga sama persis dengan yang Anda beli).
+const UA = { 'User-Agent': 'Mozilla/5.0 (compatible; MicinRadar/1.0)' };
+const MINVOL = 20e6; // volume 24 jam minimum (Rp) agar dianggap likuid
+const jget = async p => { const r = await fetch('https://indodax.com' + p, { headers: UA }); if (!r.ok) throw new Error('Indodax ' + r.status + ' ' + p); return r.json(); };
+
+async function market() {
+  const [t, s, p] = await Promise.all([jget('/api/ticker_all'), jget('/api/summaries').catch(() => ({})), jget('/api/pairs').catch(() => [])]);
+  const info = {}; (Array.isArray(p) ? p : []).forEach(x => { info[x.ticker_id || ''] = x; });
+  const out = [];
+  for (const [pair, k] of Object.entries(t.tickers || {})) {
+    if (!pair.endsWith('_idr')) continue;
+    const key = pair.replace('_', ''), price = +k.last, buy = +k.buy, sell = +k.sell, i = info[pair] || {};
+    const p24 = +(s.prices_24h || {})[key], p7 = +(s.prices_7d || {})[key];
+    out.push({
+      pair, sym: (i.traded_currency_unit || pair.split('_')[0]).toUpperCase(), name: (i.description || k.name || '').replace(/\/?IDR/i, '').trim(),
+      price, buy, sell, vol: +k.vol_idr || 0, ch24: p24 > 0 ? (price / p24 - 1) * 100 : null, ch7: p7 > 0 ? (price / p7 - 1) * 100 : null,
+      spread: buy > 0 && sell > 0 ? (sell - buy) / sell * 100 : null, maint: +i.is_maintenance === 1 || +i.is_market_suspended === 1
+    });
+  }
+  return out;
+}
+
+async function candles(pair, tf = '60', bars = 240) {
+  const step = { '15': 900, '60': 3600, '240': 14400, '1D': 86400 }[tf] || 3600;
+  const to = Math.floor(Date.now() / 1000), from = to - step * bars;
+  const j = await jget(`/tradingview/history_v2?symbol=${pair.replace('_', '').toUpperCase()}&tf=${tf}&from=${from}&to=${to}`);
+  const arr = Array.isArray(j) ? j : (j.data || []);
+  const g = (x, ...k) => { for (const q of k) if (x[q] != null) return +x[q]; return NaN; };
+  return arr.map(x => {
+    const r = Array.isArray(x) ? { t: +x[0], o: +x[1], h: +x[2], l: +x[3], c: +x[4], v: +x[5] }
+      : { t: g(x, 'Time', 'time', 't'), o: g(x, 'Open', 'open', 'o'), h: g(x, 'High', 'high', 'h'), l: g(x, 'Low', 'low', 'l'), c: g(x, 'Close', 'close', 'c'), v: g(x, 'Volume', 'volume', 'v') || 0 };
+    if (r.t > 1e12) r.t = Math.floor(r.t / 1000);
+    return r;
+  }).filter(x => x.c > 0 && x.t > 0).sort((a, b) => a.t - b.t);
+}
+
+// ---------- indikator ----------
+const ema = (a, n) => { const k = 2 / (n + 1); let e = a[0]; return a.map((x, i) => i ? (e = x * k + e * (1 - k)) : e); };
+const sma = (a, n, i) => { let s = 0; for (let j = i - n + 1; j <= i; j++) s += a[j]; return s / n; };
+function rsiS(c, n = 14) {
+  const o = Array(c.length).fill(null); let g = 0, l = 0;
+  for (let i = 1; i < c.length; i++) {
+    const d = c[i] - c[i - 1], u = Math.max(d, 0), w = Math.max(-d, 0);
+    if (i <= n) { g += u; l += w; if (i === n) { g /= n; l /= n; o[i] = 100 - 100 / (1 + g / (l || 1e-9)); } }
+    else { g = (g * (n - 1) + u) / n; l = (l * (n - 1) + w) / n; o[i] = 100 - 100 / (1 + g / (l || 1e-9)); }
+  }
+  return o;
+}
+function atrL(cs, n = 14) {
+  const tr = cs.map((x, i) => i ? Math.max(x.h - x.l, Math.abs(x.h - cs[i - 1].c), Math.abs(x.l - cs[i - 1].c)) : x.h - x.l);
+  let a = tr.slice(0, n).reduce((s, x) => s + x, 0) / n; for (let i = n; i < tr.length; i++) a = (a * (n - 1) + tr[i]) / n; return a;
+}
+function stoch(r) {
+  const v = r.filter(x => x != null), k = [];
+  for (let i = 13; i < v.length; i++) { const w = v.slice(i - 13, i + 1), lo = Math.min(...w), hi = Math.max(...w); k.push(hi > lo ? (v[i] - lo) / (hi - lo) * 100 : 50); }
+  const sm3 = a => a.map((_, i) => i < 2 ? null : (a[i] + a[i - 1] + a[i - 2]) / 3).filter(x => x != null);
+  const ks = sm3(k), ds = sm3(ks), L = a => a[a.length - 1], P = a => a[a.length - 2];
+  return { k: L(ks), kp: P(ks), d: L(ds), dp: P(ds) };
+}
+
+// ---------- mesin skor 0-100 (hanya BUY / HOLD) ----------
+function analyze(cs, tk) {
+  if (cs.length < 48) return { ok: false, baru: true, signal: 'HOLD', score: 0, tradeable: false, factors: [], pens: [], hold: `Data baru ${cs.length} jam, terlalu sedikit untuk dianalisis. Pantau dulu.`, setup: 'Koin baru', ind: {} };
+  const n = cs.length - 1, c = cs.map(x => x.c), h = cs.map(x => x.h), l = cs.map(x => x.l), v = cs.map(x => x.v), o = cs.map(x => x.o);
+  const P = tk.sell > 0 ? tk.sell : c[n], A = atrL(cs), atrPct = A / P * 100;
+  const e20 = ema(c, 20), e50 = ema(c, 50), e200 = ema(c, 200);
+  const R = rsiS(c), r = R[n], r3 = R[n - 3];
+  const e12 = ema(c, 12), e26 = ema(c, 26), ml = e12.map((x, i) => x - e26[i]), sg = ema(ml, 9), H = ml.map((x, i) => x - sg[i]);
+  const st = stoch(R);
+  const bb = i => { const m = sma(c, 20, i); let s = 0; for (let j = i - 19; j <= i; j++) s += (c[j] - m) ** 2; const sd = Math.sqrt(s / 20); return { m, up: m + 2 * sd, lo: m - 2 * sd, bw: 4 * sd / m }; };
+  const B = bb(n), pb = (c[n] - B.lo) / (B.up - B.lo || 1);
+  const bws = []; for (let i = Math.max(19, n - 80); i < n; i++) bws.push(bb(i).bw);
+  const squeeze = bws.length > 20 && bws[bws.length - 1] <= [...bws].sort((a, b) => a - b)[Math.floor(bws.length * .25)];
+  const obv = [0]; for (let i = 1; i <= n; i++) obv.push(obv[i - 1] + (c[i] > c[i - 1] ? v[i] : c[i] < c[i - 1] ? -v[i] : 0));
+  const obvE = ema(obv, 20);
+  const avg = (a, s, e) => { let t = 0; for (let i = s; i <= e; i++) t += a[i]; return t / (e - s + 1); };
+  const vr = avg(v, n - 2, n) / (avg(v, n - 22, n - 3) || 1e-9);
+  const hh20 = Math.max(...h.slice(n - 20, n)), swingLow = Math.min(...l.slice(-8));
+  const c4 = []; for (let i = n; i >= 0; i -= 4) c4.unshift(c[i]);
+  const h4 = c4.length >= 25 && ema(c4, 10)[c4.length - 1] > ema(c4, 20)[c4.length - 1];
+
+  const factors = [], pens = []; let score = 0;
+  const add = (k, p, m, t) => { factors.push({ k, p, m, t }); score += p; };
+  // 1 Tren (20)
+  let t = 0; const tn = [];
+  if (e20[n] > e50[n]) { t += 8; tn.push('EMA20 di atas EMA50'); } if (c[n] > e20[n]) { t += 4; tn.push('harga di atas EMA20'); }
+  if (e50[n] > e50[n - 10]) { t += 4; tn.push('EMA50 naik'); } if (h4) { t += 4; tn.push('tren 4 jam naik'); }
+  add('Tren', t, 20, tn.join(', ') || 'tren lemah / turun');
+  // 2 RSI (15)
+  let m = 0, mn = `RSI ${r.toFixed(0)} lemah dan turun`;
+  if (r >= 45 && r <= 65 && r > r3) { m = 15; mn = `RSI ${r.toFixed(0)} sehat dan naik`; }
+  else if (r < 30 && r > r3) { m = 12; mn = `RSI ${r.toFixed(0)} oversold, mulai berbalik naik`; }
+  else if (r < 45 && r > r3) { m = 10; mn = `RSI ${r.toFixed(0)} bangkit dari zona lemah`; }
+  else if (r > 65 && r <= 75) { m = 6; mn = `RSI ${r.toFixed(0)} kuat tapi mulai panas`; }
+  else if (r > 75) { m = 0; mn = `RSI ${r.toFixed(0)} overbought`; pens.push({ k: 'RSI overbought', p: -5 }); score -= 5; }
+  add('RSI(14)', m, 15, mn);
+  // 3 MACD (15)
+  const fresh = H[n] > 0 && (H[n - 1] <= 0 || H[n - 2] <= 0 || H[n - 3] <= 0);
+  add('MACD', fresh ? 15 : H[n] > 0 && H[n] > H[n - 1] ? 10 : H[n] < 0 && H[n] > H[n - 1] ? 4 : 0, 15, fresh ? 'baru cross naik' : H[n] > 0 && H[n] > H[n - 1] ? 'positif dan menguat' : H[n] < 0 && H[n] > H[n - 1] ? 'negatif tapi membaik' : 'negatif / melemah');
+  // 4 StochRSI (8)
+  const sCross = st.k > st.d && st.kp <= st.dp;
+  add('StochRSI', sCross && st.kp < 30 ? 8 : sCross ? 5 : st.k > st.d ? 3 : 0, 8, sCross ? (st.kp < 30 ? 'cross naik dari area oversold' : 'baru cross naik') : st.k > st.d ? 'K di atas D' : 'K di bawah D');
+  // 5 Bollinger (12)
+  const brk = c[n] > B.up && squeeze;
+  add('Bollinger', brk ? 12 : pb < .1 && r > r3 ? 8 : pb >= .5 && pb <= .9 ? 6 : 0, 12, brk ? 'breakout setelah squeeze' : pb < .1 && r > r3 ? 'mantul dari batas bawah' : pb >= .5 && pb <= .9 ? 'di zona atas, momentum' : 'posisi netral/lemah');
+  // 6 Volume (15)
+  const upc = c[n] > o[n]; let vs = 0; const vn = [];
+  if (vr >= 1.8 && upc) { vs += 10; vn.push(`volume ${vr.toFixed(1)}x lonjakan + candle hijau`); } else if (vr >= 1.2 && upc) { vs += 5; vn.push('volume naik'); }
+  if (obv[n] > obvE[n]) { vs += 5; vn.push('OBV menguat'); }
+  add('Volume', vs, 15, vn.join(', ') || 'volume biasa / lemah');
+  // 7 Struktur (10)
+  const bo = c[n] > hh20, hl = Math.min(...l.slice(-6)) > Math.min(...l.slice(-16, -6));
+  add('Struktur', (bo ? 10 : 0) + (hl ? 5 : 0), 10, [bo ? 'tembus high 20 jam' : '', hl ? 'higher low' : ''].filter(Boolean).join(', ') || 'belum ada breakout');
+  score = Math.min(score, 100);
+  // level
+  const entryHi = P, entryLo = P - .4 * A, stop = Math.min(swingLow, entryLo - 1.5 * A) - .1 * A, risk = P - stop, stopPct = risk / P * 100;
+  const tp1 = P + 1.5 * risk, tp2 = P + 3 * risk, tp1Pct = (tp1 / P - 1) * 100, tp2Pct = (tp2 / P - 1) * 100;
+  // penalti
+  const pen = (k, p) => { pens.push({ k, p }); score += p; };
+  if (tk.spread != null && tk.spread > 4) pen(`Spread ${tk.spread.toFixed(1)}% sangat lebar`, -20); else if (tk.spread != null && tk.spread > 2) pen(`Spread ${tk.spread.toFixed(1)}% lebar`, -10);
+  if (tk.vol < MINVOL) pen('Volume 24 jam tipis (susah jual)', -10);
+  if (atrPct < .6) pen('Pergerakan terlalu sepi', -8);
+  const ch24 = tk.ch24 != null ? tk.ch24 : (n >= 24 ? (c[n] / c[n - 24] - 1) * 100 : 0);
+  if (ch24 > 40) pen(`Sudah naik ${ch24.toFixed(0)}% / 24 jam (rawan beli di pucuk)`, -15);
+  if ((P - e20[n]) / A > 3.5) pen('Harga terlalu jauh dari EMA20', -8);
+  if (stopPct > 12) pen(`Stop loss lebar (${stopPct.toFixed(0)}%)`, -10);
+  if (cs.length >= 200 && c[n] < e200[n] && e20[n] < e50[n]) pen('Di bawah EMA200 dan tren turun', -10);
+  score = Math.max(0, Math.round(score));
+  const tradeable = !(tk.spread != null && tk.spread > 6) && tk.vol >= MINVOL / 2;
+  const signal = !tradeable ? 'HOLD' : score >= 70 ? 'STRONG BUY' : score >= 55 ? 'BUY' : 'HOLD';
+  const setup = bo || brk ? 'Breakout' : e20[n] > e50[n] && Math.abs(P - e20[n]) < .6 * A ? 'Pullback ke EMA20' : r < 45 && r > r3 ? 'Rebound / reversal' : e20[n] > e50[n] ? 'Ikut tren naik' : 'Belum ada setup';
+  let hold = '';
+  if (signal === 'HOLD') hold = !tradeable ? 'Likuiditas buruk, susah jual kembali. Lewati.' : r > 70 ? `Harga sudah panas. Tunggu turun ke sekitar ${e20[n].toPrecision(4)} (EMA20).` : e20[n] < e50[n] ? `Tren masih turun. Pertimbangkan beli bila tembus ${hh20.toPrecision(4)} disertai volume.` : `Tunggu konfirmasi: tembus ${hh20.toPrecision(4)} dengan volume atau MACD cross naik.`;
+  return {
+    ok: true, score, signal, setup, tradeable, baru: cs.length < 200, entryLo, entryHi, stop, stopPct, tp1, tp2, tp1Pct, tp2Pct, hold,
+    factors, pens, ind: { rsi: r, macdH: H[n], e20: e20[n], e50: e50[n], atr: A, atrPct, bbPct: pb, volRatio: vr, spread: tk.spread, ch24 },
+    exit: { bear: e20[n] < e50[n] && H[n] < 0 && c[n] < e20[n] }
+  };
+}
+
+// ---------- berita ----------
+const dec = s => s.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+async function news(q) {
+  const r = await fetch(`https://news.google.com/rss/search?q=${encodeURIComponent(q + ' when:7d')}&hl=id&gl=ID&ceid=ID:id`, { headers: UA });
+  if (!r.ok) throw new Error('Berita gagal ' + r.status);
+  const x = await r.text();
+  return [...x.matchAll(/<item>([\s\S]*?)<\/item>/g)].slice(0, 12).map(m => {
+    const g = k => { const z = m[1].match(new RegExp(`<${k}[^>]*>([\\s\\S]*?)</${k}>`)); return z ? dec(z[1].replace(/<!\[CDATA\[|\]\]>/g, '').trim()) : ''; };
+    return { title: g('title'), link: g('link'), source: g('source'), date: g('pubDate') };
+  });
+}
+
+// ---------- Server: 1 file untuk semuanya ----------
+// Vercel: simpan sebagai api/index.js lalu buka https://NAMA-ANDA.vercel.app/api
+// Lokal : node index.js  lalu buka http://localhost:3000
+const HTML = `<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b0f14">
+<title>Micin Radar</title>
+<link rel="icon" type="image/svg+xml" href="/api?r=logo">
+<script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
+<style>
+:root{--bg:#0b0f14;--card:#141a22;--line:#27303b;--tx:#e6edf3;--mut:#8b98a5;--up:#22c55e;--dn:#ef4444;--warn:#f59e0b;--ac:#3b82f6}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.45 system-ui,sans-serif;padding-bottom:calc(68px + env(safe-area-inset-bottom))}
+header{position:sticky;top:0;z-index:10;background:var(--bg);border-bottom:1px solid var(--line);padding:calc(8px + env(safe-area-inset-top)) 12px 8px;display:flex;gap:8px;align-items:center;justify-content:space-between}
+header b{font-size:16px}header label{font-size:12px;color:var(--mut)}
+input,button{font:inherit;color:var(--tx);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:9px 11px}
+input{width:100%}button{cursor:pointer}button.on{background:var(--ac);border-color:var(--ac)}
+.wrap{max-width:860px;margin:0 auto;padding:10px;display:grid;gap:10px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.sp{justify-content:space-between;flex-wrap:nowrap}
+.mut{color:var(--mut)}.up{color:var(--up)}.dn{color:var(--dn)}.big{font-size:18px}
+.badge{font-weight:800;padding:4px 10px;border-radius:8px;font-size:12px;white-space:nowrap;color:#fff}
+.SB{background:#16a34a}.BUY{background:#22c55e;color:#04210f}.HOLD{background:#374151}.JUAL{background:var(--dn)}.TP{background:var(--warn);color:#111}.WARN{background:#b45309}
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-top:10px}
+.cell{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:7px 9px}.cell span{display:block;font-size:11px;color:var(--mut)}.cell b{font-size:15px}
+.alloc{margin-top:10px;padding:9px;border-radius:10px;background:#0f2a1a;border:1px solid #14532d}
+.coin{display:flex;justify-content:space-between;align-items:center;padding:10px 4px;border-bottom:1px solid var(--line);cursor:pointer}
+.coin:last-child{border:0}.coin small{color:var(--mut)}
+.bar{height:6px;background:var(--bg);border-radius:4px;overflow:hidden;margin-top:3px}.bar i{display:block;height:100%;background:var(--ac)}
+.f{padding:6px 0;border-bottom:1px solid var(--line)}.f:last-child{border:0}
+#chart{height:300px}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom);z-index:10}
+nav button{flex:1;border:0;border-radius:0;background:none;padding:13px 0;font-size:13px;color:var(--mut)}nav button.on{color:#60a5fa;font-weight:700;background:none}
+[hidden]{display:none!important}
+details summary{cursor:pointer;color:#60a5fa}
+.tag{font-size:11px;padding:1px 6px;border-radius:6px;margin-right:6px}.pos{background:#14532d}.neg{background:#7f1d1d}.neu{background:#2d3640}
+a{color:#60a5fa;text-decoration:none}ul{list-style:none;margin:0;padding:0}li.n{padding:8px 0;border-bottom:1px solid var(--line)}
+@media(min-width:700px){.grid{grid-template-columns:repeat(4,1fr)}#chart{height:380px}}
+</style>
+</head>
+<body>
+<header>
+  <div class="row" style="gap:8px;flex-wrap:nowrap"><img src="/api?r=logo" width="30" height="30" alt=""><b>Micin Radar</b></div>
+  <div style="width:150px"><label>Modal (Rp)</label><input id="budget" inputmode="numeric" onchange="setBudget(this.value)"></div>
+</header>
+<div class="wrap">
+  <section id="v-rek" class="wrap" style="padding:0">
+    <div class="card"><div class="row sp"><b>🔥 Rekomendasi beli</b><button onclick="runScan(true)">Pindai ulang</button></div>
+      <div class="mut" id="rekinfo">Memindai…</div>
+      <details style="margin-top:6px"><summary>Cara kerja pemindai</summary>
+        <div class="mut" style="margin-top:6px">1) Ambil seluruh koin IDR di Indodax. 2) Buang yang sedang maintenance. 3) Pilih kandidat likuid dengan volume terbesar dan momentum 24 jam / 7 hari terkuat. 4) Tiap kandidat dianalisis dari 240 candle 1 jam dengan 7 faktor: Tren (EMA20/50, tren 4 jam), RSI, MACD, StochRSI, Bollinger (squeeze/breakout), Volume + OBV, dan Struktur harga (breakout, higher low). 5) Dikurangi penalti: spread lebar, volume tipis, sudah pump &gt;40%, terlalu jauh dari EMA20, stop loss terlalu lebar. 6) Skor 0-100: ≥70 STRONG BUY, ≥55 BUY, di bawahnya HOLD. Koin lain tetap tampil di tab Pasar dan dianalisis saat dibuka.</div></details></div>
+    <div id="picks" class="wrap" style="padding:0"></div>
+    <div class="card" id="watch" hidden></div>
+  </section>
+
+  <section id="v-pasar" hidden class="wrap" style="padding:0">
+    <div class="card"><input id="q" placeholder="Cari koin (opsional): PEPE, DOGE…" oninput="drawMarket(true)">
+      <div class="row" style="margin-top:8px"><button id="s-vol" class="on" onclick="sortM('vol')">Volume</button><button id="s-ch24" onclick="sortM('ch24')">Naik 24j</button><button id="s-ch7" onclick="sortM('ch7')">Naik 7h</button><button id="s-score" onclick="sortM('score')">Skor</button></div>
+      <div class="mut" id="minfo" style="margin-top:6px"></div></div>
+    <div class="card" id="mlist"></div>
+  </section>
+
+  <section id="v-port" hidden class="wrap" style="padding:0">
+    <div class="card"><div class="row sp"><b>💼 Posisi saya di Indodax</b><button onclick="askNotif()">🔔 Aktifkan alarm</button></div>
+      <div class="mut">Catat koin yang Anda beli. Web memantau harga dan memberi tahu kapan harus jual manual di Indodax. Biarkan halaman ini terbuka.</div></div>
+    <div id="plist" class="wrap" style="padding:0"></div>
+  </section>
+
+  <section id="v-det" hidden class="wrap" style="padding:0">
+    <div class="card"><div class="row sp"><button onclick="back()">← Kembali</button><span class="mut" id="dupd"></span></div>
+      <div class="row sp" style="margin-top:8px"><div><b class="big" id="dname"></b><div><span class="big" id="dprice"></span> <b id="dch"></b></div></div><span id="dbadge" class="badge"></span></div></div>
+    <div class="card" id="dsig"></div>
+    <div class="card"><div class="row" id="tfs"></div><div id="chart" style="margin-top:8px"></div></div>
+    <div class="card"><b>Rincian skor</b><div id="dfac"></div></div>
+    <div class="card"><b>Berita</b><div id="dnews" style="margin-top:6px"></div></div>
+  </section>
+</div>
+<nav>
+  <button id="n-rek" class="on" onclick="show('rek')">🔥<br>Rekomendasi</button>
+  <button id="n-pasar" onclick="show('pasar')">📊<br>Pasar</button>
+  <button id="n-port" onclick="show('port')">💼<br>Portofolio</button>
+</nav>
+
+<script>
+const $ = id => document.getElementById(id);
+const FEE = .005; // perkiraan biaya Indodax per sisi (cek biaya akun Anda)
+const rp = n => n == null || !isFinite(n) ? '–' : n >= 100 ? Math.round(n).toLocaleString('id-ID') : n >= 1 ? n.toFixed(2) : n.toPrecision(3);
+const Rp = n => 'Rp ' + rp(n);
+const pc = (n, d = 1) => n == null || !isFinite(n) ? '–' : (n > 0 ? '+' : '') + n.toFixed(d) + '%';
+const cl = n => n >= 0 ? 'up' : 'dn';
+const api = async u => { const r = await fetch(u); let j; try { j = await r.json(); } catch (e) { throw new Error('Server error ' + r.status); } if (j.error) throw new Error(j.error); return j; };
+let budget = +localStorage.getItem('budget') || 200000, S = [], M = [], sortKey = 'vol', cur = null, tf = '60', view = 'rek', prev = 'rek', chart, cs, l20, l50, lines = [], shown = 100, P = {}, lastSt = {};
+$('budget').value = budget.toLocaleString('id-ID');
+const setBudget = v => { budget = +String(v).replace(/\\D/g, '') || 200000; localStorage.setItem('budget', budget); $('budget').value = budget.toLocaleString('id-ID'); drawRek(); };
+const SA = () => Object.fromEntries(S.map(x => [x.pair, x]));
+
+function show(v) {
+  prev = view === 'det' ? prev : view; view = v;
+  ['rek', 'pasar', 'port', 'det'].forEach(k => $('v-' + k).hidden = k !== v);
+  ['rek', 'pasar', 'port'].forEach(k => $('n-' + k).classList.toggle('on', k === v));
+  if (v === 'pasar') drawMarket(); if (v === 'port') pollPos(); window.scrollTo(0, 0);
+}
+const back = () => { show(prev); };
+
+// ---------- Rekomendasi ----------
+async function runScan(force) {
+  $('rekinfo').textContent = 'Memindai koin Indodax… (±10-20 detik)';
+  try { const d = await api('/api?r=scan&limit=70' + (force ? '&t=' + Date.now() : '')); S = d.results; $('rekinfo').textContent = \`\${d.total} koin di Indodax · \${d.scanned} kandidat dianalisis · \${new Date(d.t).toLocaleTimeString('id-ID')}\`; drawRek(); }
+  catch (e) { $('rekinfo').innerHTML = \`<span class="dn">\${e.message}</span>\`; }
+}
+function allocate(picks) {
+  const use = budget * .95, w = picks.map(p => Math.max(1, p.a.score - 50)), tw = w.reduce((s, x) => s + x, 0);
+  return picks.map((p, i) => {
+    const sp = p.a.stopPct / 100; let size = Math.min(use * w[i] / tw, budget * .06 / sp); size = Math.floor(size / 1000) * 1000;
+    return { ...p, size, qty: size * (1 - FEE) / p.a.entryHi, loss: size * sp };
+  }).filter(x => x.size >= 20000);
+}
+const lv = (k, v, c) => \`<div class="cell"><span>\${k}</span><b class="\${c || ''}">\${v}</b></div>\`;
+function drawRek() {
+  const buys = S.filter(x => x.a.ok && x.a.tradeable && x.a.signal !== 'HOLD').slice(0, 3), al = allocate(buys);
+  $('picks').innerHTML = buys.length ? al.map((p, i) => {
+    const a = p.a;
+    return \`<div class="card" onclick="openCoin('\${p.pair}')"><div class="row sp"><div><b class="big">#\${i + 1} \${p.sym}</b> <span class="mut">\${p.name}</span><div class="mut">\${a.setup}\${a.baru ? ' · 🆕 koin baru' : ''}</div></div><span class="badge \${a.signal === 'STRONG BUY' ? 'SB' : 'BUY'}">\${a.signal}</span></div>
+      <div class="bar"><i style="width:\${a.score}%"></i></div><div class="mut">Skor \${a.score}/100 · 24j <span class="\${cl(p.ch24)}">\${pc(p.ch24)}</span></div>
+      <div class="grid">\${lv('Beli (limit)', rp(a.entryLo) + ' – ' + rp(a.entryHi))}\${lv('Stop loss', rp(a.stop) + ' (−' + a.stopPct.toFixed(1) + '%)', 'dn')}\${lv('Target 1', rp(a.tp1) + ' (' + pc(a.tp1Pct) + ')', 'up')}\${lv('Target 2', rp(a.tp2) + ' (' + pc(a.tp2Pct) + ')', 'up')}</div>
+      <div class="alloc">💰 Beli <b>\${Rp(p.size)}</b> ≈ \${rp(p.qty)} \${p.sym}<br><small class="mut">Rugi maksimal jika kena stop loss ± \${Rp(p.loss)}</small></div></div>\`;
+  }).join('') : \`<div class="card"><b>Belum ada sinyal BUY yang kuat saat ini.</b><div class="mut">Lebih baik menunggu daripada memaksa masuk. Pantau koin skor tertinggi di bawah.</div></div>\`;
+  const w = S.filter(x => x.a.ok && !buys.includes(x)).slice(0, 6);
+  $('watch').hidden = !w.length;
+  $('watch').innerHTML = '<b>👀 Pantauan (HOLD, skor tertinggi)</b>' + w.map(x => \`<div class="coin" onclick="openCoin('\${x.pair}')"><div><b>\${x.sym}</b> <small>\${x.a.setup}</small><div class="bar" style="width:120px"><i style="width:\${x.a.score}%"></i></div></div><div style="text-align:right">\${rp(x.price)}<br><small>skor \${x.a.score}</small></div></div>\`).join('');
+}
+
+// ---------- Pasar (semua koin) ----------
+async function loadMarket() { try { M = (await api('/api?r=market')).coins; if (view === 'pasar') drawMarket(); } catch (e) { $('minfo').textContent = e.message; } }
+function sortM(k) { sortKey = k; shown = 100; ['vol', 'ch24', 'ch7', 'score'].forEach(x => $('s-' + x).classList.toggle('on', x === k)); drawMarket(); }
+function drawMarket(reset) {
+  if (reset) shown = 100; const t = $('q').value.trim().toLowerCase(), sa = SA();
+  const sc = c => sa[c.pair] ? sa[c.pair].a.score : -1;
+  let L = M.filter(c => !c.maint && (!t || c.sym.toLowerCase().includes(t) || c.name.toLowerCase().includes(t)));
+  L.sort((a, b) => sortKey === 'score' ? sc(b) - sc(a) : ((b[sortKey] ?? -1e9) - (a[sortKey] ?? -1e9)));
+  $('minfo').textContent = \`\${L.length} koin · harga langsung dari Indodax\`;
+  $('mlist').innerHTML = L.slice(0, shown).map(c => {
+    const s = sa[c.pair], b = s && s.a.ok ? \`<span class="badge \${s.a.signal === 'STRONG BUY' ? 'SB' : s.a.signal}">\${s.a.signal === 'HOLD' ? 'HOLD' : s.a.signal}</span>\` : '<span class="mut">–</span>';
+    return \`<div class="coin" onclick="openCoin('\${c.pair}')"><div><b>\${c.sym}</b> <small>\${c.name}</small><br><small>Vol \${(c.vol / 1e6).toFixed(0)} jt</small></div><div style="text-align:right">\${rp(c.price)}<br><small class="\${cl(c.ch24)}">\${pc(c.ch24)}</small></div>\${b}</div>\`;
+  }).join('') + (L.length > shown ? \`<button style="width:100%;margin-top:8px" onclick="shown+=100;drawMarket()">Tampilkan 100 lagi (\${L.length - shown} sisa)</button>\` : '');
+}
+
+// ---------- Detail ----------
+const ema = (a, n) => { const k = 2 / (n + 1); let e = a[0]; return a.map((x, i) => i ? (e = x * k + e * (1 - k)) : e); };
+async function openCoin(pair) { cur = pair; show('det'); $('dname').textContent = pair.split('_')[0].toUpperCase(); $('dnews').innerHTML = '<span class="mut">Memuat…</span>'; await loadDet(true); loadNews(); }
+function tfBar() { $('tfs').innerHTML = [['15', '15m'], ['60', '1j'], ['240', '4j'], ['1D', '1H']].map(([k, l]) => \`<button class="\${k === tf ? 'on' : ''}" onclick="tf='\${k}';loadDet(true)">\${l}</button>\`).join(''); }
+async function loadDet(fit) {
+  if (!cur) return; tfBar();
+  try {
+    const d = await api(\`/api?r=coin&pair=\${cur}&tf=\${tf}\`), a = d.a;
+    $('dname').textContent = \`\${d.sym} · \${d.name}\`; $('dprice').textContent = 'Rp ' + rp(d.price);
+    $('dch').innerHTML = \`<span class="\${cl(d.ch24)}">\${pc(d.ch24)}</span>\`; $('dupd').textContent = 'Spread ' + (d.spread != null ? d.spread.toFixed(2) + '%' : '–') + ' · ' + new Date().toLocaleTimeString('id-ID');
+    const bd = $('dbadge'); bd.textContent = a.signal; bd.className = 'badge ' + (a.signal === 'STRONG BUY' ? 'SB' : a.signal);
+    if (!a.ok) { $('dsig').innerHTML = \`<b>HOLD</b><div class="mut">\${a.hold}</div>\`; $('dfac').innerHTML = ''; }
+    else {
+      const one = allocate([{ a, pair: d.pair, sym: d.sym, score: a.score }])[0];
+      const alloc = a.signal !== 'HOLD' ? (one ? \`<div class="alloc">💰 Dengan modal \${Rp(budget)}: beli <b>\${Rp(one.size)}</b> ≈ \${rp(one.qty)} \${d.sym}<br><small class="mut">Rugi maksimal jika kena stop loss ± \${Rp(one.loss)}</small></div>\` : '<div class="mut">Modal terlalu kecil untuk ukuran posisi aman.</div>') : \`<div class="mut" style="margin-top:8px">💡 \${a.hold}</div>\`;
+      $('dsig').innerHTML = \`<div class="row sp"><b>\${a.setup}\${a.baru ? ' · 🆕 koin baru (riwayat pendek)' : ''}</b><span class="mut">Skor \${a.score}/100</span></div><div class="bar"><i style="width:\${a.score}%"></i></div>
+        <div class="grid">\${lv('Beli (limit)', rp(a.entryLo) + ' – ' + rp(a.entryHi))}\${lv('Stop loss', rp(a.stop) + ' (−' + a.stopPct.toFixed(1) + '%)', 'dn')}\${lv('Target 1', rp(a.tp1) + ' (' + pc(a.tp1Pct) + ')', 'up')}\${lv('Target 2', rp(a.tp2) + ' (' + pc(a.tp2Pct) + ')', 'up')}\${lv('RSI', a.ind.rsi.toFixed(0))}\${lv('ATR', a.ind.atrPct.toFixed(1) + '%')}\${lv('Volume vs rata2', a.ind.volRatio.toFixed(1) + 'x')}\${lv('Bersih T1 (−biaya)', pc(a.tp1Pct - FEE * 200))}</div>\${alloc}
+        <details style="margin-top:10px"><summary>✅ Saya sudah beli koin ini di Indodax</summary><div class="grid"><div><span class="mut">Harga beli</span><input id="pb" inputmode="decimal" value="\${a.entryHi}"></div><div><span class="mut">Uang dipakai (Rp)</span><input id="pr" inputmode="numeric" value="\${one ? one.size : 50000}"></div></div><button style="width:100%;margin-top:8px" onclick="addPos(\${a.stop},\${a.tp1})">Catat ke Portofolio</button></details>\`;
+      $('dfac').innerHTML = a.factors.map(f => \`<div class="f"><div class="row sp"><span>\${f.k}</span><b>\${f.p}/\${f.m}</b></div><div class="bar"><i style="width:\${f.p / f.m * 100}%"></i></div><small class="mut">\${f.t}</small></div>\`).join('') + a.pens.map(p => \`<div class="f"><div class="row sp"><span class="dn">⚠ \${p.k}</span><b class="dn">\${p.p}</b></div></div>\`).join('');
+    }
+    drawChart(d, a, fit);
+  } catch (e) { $('dsig').innerHTML = \`<span class="dn">\${e.message}</span>\`; }
+}
+function drawChart(d, a, fit) {
+  if (!chart) {
+    chart = LightweightCharts.createChart($('chart'), { layout: { background: { color: '#141a22' }, textColor: '#8b98a5' }, grid: { vertLines: { color: '#1d2530' }, horzLines: { color: '#1d2530' } }, timeScale: { timeVisible: true, borderColor: '#27303b' }, rightPriceScale: { borderColor: '#27303b' }, autoSize: true });
+    cs = chart.addCandlestickSeries({ upColor: '#22c55e', downColor: '#ef4444', borderVisible: false, wickUpColor: '#22c55e', wickDownColor: '#ef4444' });
+    l20 = chart.addLineSeries({ color: '#3b82f6', lineWidth: 1, priceLineVisible: false }); l50 = chart.addLineSeries({ color: '#f59e0b', lineWidth: 1, priceLineVisible: false });
+  }
+  const off = 25200, c = d.candles, cl = c.map(x => x.c), e20 = ema(cl, 20), e50 = ema(cl, 50), pr = d.price < 1 ? 6 : d.price < 100 ? 3 : 0;
+  cs.applyOptions({ priceFormat: { type: 'price', precision: pr, minMove: Math.pow(10, -pr) } });
+  cs.setData(c.map(x => ({ time: x.t + off, open: x.o, high: x.h, low: x.l, close: x.c })));
+  l20.setData(c.map((x, i) => ({ time: x.t + off, value: e20[i] }))); l50.setData(c.map((x, i) => ({ time: x.t + off, value: e50[i] })));
+  lines.forEach(x => cs.removePriceLine(x)); lines = [];
+  if (a.ok && a.signal !== 'HOLD') [[a.entryHi, '#3b82f6', 'Beli'], [a.stop, '#ef4444', 'Stop'], [a.tp1, '#22c55e', 'T1'], [a.tp2, '#16a34a', 'T2']].forEach(([p, col, t]) => lines.push(cs.createPriceLine({ price: p, color: col, lineWidth: 1, lineStyle: 2, title: t })));
+  if (fit) chart.timeScale().fitContent();
+}
+const POS = ['listing', 'partnership', 'upgrade', 'burn', 'rally', 'surge', 'ath', 'adopsi', 'etf', 'naik', 'melonjak', 'bullish', 'integrasi', 'meluncur'], NEG = ['hack', 'exploit', 'delist', 'lawsuit', 'gugatan', 'rug', 'scam', 'penipuan', 'ban', 'larangan', 'crash', 'dump', 'bearish', 'turun', 'anjlok', 'bobol', 'sec '];
+const senti = t => { t = t.toLowerCase() + ' '; let s = 0; POS.forEach(w => t.includes(w) && s++); NEG.forEach(w => t.includes(w) && s--); return Math.sign(s); };
+async function loadNews() {
+  const sym = (cur || '').split('_')[0].toUpperCase(); const box = $('dnews');
+  try {
+    let it = await api('/api?r=news&q=' + encodeURIComponent(\`\${sym} crypto OR kripto coin\`)), g = false;
+    if (it.length < 3) { it = await api('/api?r=news&q=' + encodeURIComponent('bitcoin crypto market kripto')); g = true; }
+    const neg = it.filter(n => senti(n.title) < 0).length;
+    box.innerHTML = (neg >= 2 ? '<div class="dn" style="margin-bottom:6px">⚠️ Banyak berita negatif. Tunda beli sampai jelas.</div>' : '') + (g ? '<div class="mut">Tidak ada berita khusus koin ini, menampilkan berita pasar kripto.</div>' : '') +
+      '<ul>' + it.map(n => { const s = senti(n.title); return \`<li class="n"><span class="tag \${s > 0 ? 'pos' : s < 0 ? 'neg' : 'neu'}">\${s > 0 ? 'positif' : s < 0 ? 'negatif' : 'netral'}</span><a target="_blank" rel="noopener" href="\${n.link}">\${n.title}</a><br><small class="mut">\${n.source || ''} · \${n.date ? new Date(n.date).toLocaleDateString('id-ID') : ''}</small></li>\`; }).join('') + '</ul>';
+  } catch (e) { box.innerHTML = \`<span class="mut">\${e.message}</span>\`; }
+}
+
+// ---------- Portofolio + alarm jual ----------
+const pos = () => JSON.parse(localStorage.getItem('pos') || '[]'), savePos = a => localStorage.setItem('pos', JSON.stringify(a));
+function addPos(sl, tp1) {
+  const buy = parseFloat($('pb').value), r = parseFloat($('pr').value); if (!(buy > 0 && r > 0)) return alert('Isi harga beli dan jumlah uang.');
+  const a = pos(); a.push({ id: Date.now(), pair: cur, sym: cur.split('_')[0].toUpperCase(), buy, rp: r, sl, tp1, t: Math.floor(Date.now() / 1000), peak: buy }); savePos(a); show('port');
+}
+const delPos = id => { savePos(pos().filter(x => x.id !== id)); drawPort(); };
+function exitStatus(p, d) {
+  const a = d.a, price = d.buy > 0 ? d.buy : d.price; // harga jual realistis = bid
+  const hi = Math.max(p.peak || p.buy, ...d.candles60.filter(x => x.t >= p.t).map(x => x.h)); p.peak = hi;
+  const A = a.ok ? a.ind.atr : 0, trailOn = hi >= p.buy + (p.tp1 - p.buy) * .6, trail = hi - 1.5 * A;
+  if (price <= p.sl) return ['JUAL', 'Stop loss kena. Jual sekarang di Indodax.'];
+  if (trailOn && A && price <= trail) return ['JUAL', \`Trailing stop kena (\${rp(trail)}). Amankan profit, jual.\`];
+  if (a.ok && a.exit.bear) return ['JUAL', 'Tren berbalik turun (EMA20<EMA50, MACD negatif). Jual.'];
+  if (price >= p.tp1) return ['TP', \`Target 1 tercapai. Jual ±50%, geser stop ke harga beli (\${rp(p.buy)}).\`];
+  if (a.ok && a.ind.rsi > 80) return ['WARN', 'RSI sangat panas. Siapkan jual / pasang trailing.'];
+  return ['HOLD', trailOn ? \`Profit berjalan. Trailing stop \${rp(trail)}.\` : 'Tahan. Stop loss ' + rp(p.sl)];
+}
+async function pollPos() { const a = pos(); await Promise.all([...new Set(a.map(x => x.pair))].map(async pr => { try { P[pr] = await api(\`/api?r=coin&pair=\${pr}&tf=60\`); } catch (e) {} })); savePos(a); drawPort(); }
+function drawPort() {
+  const a = pos(); if (!a.length) { $('plist').innerHTML = '<div class="card mut">Belum ada posisi. Buka koin lalu pilih "Saya sudah beli koin ini".</div>'; return; }
+  $('plist').innerHTML = a.map(p => {
+    const d = P[p.pair]; if (!d) return \`<div class="card">\${p.sym} memuat…</div>\`;
+    const [st, msg] = exitStatus(p, d), bid = d.buy > 0 ? d.buy : d.price, qty = p.rp * (1 - FEE) / p.buy, val = qty * bid * (1 - FEE), pnl = val - p.rp;
+    if (['JUAL', 'TP'].includes(st) && lastSt[p.id] !== st) { notify(\`\${p.sym}: \${st === 'JUAL' ? 'JUAL SEKARANG' : 'AMBIL PROFIT'}\`, msg); }
+    lastSt[p.id] = st;
+    return \`<div class="card"><div class="row sp"><div><b class="big">\${p.sym}</b><div class="mut">Beli \${rp(p.buy)} · modal \${Rp(p.rp)}</div></div><span class="badge \${st === 'HOLD' ? 'HOLD' : st}">\${st === 'JUAL' ? 'JUAL' : st === 'TP' ? 'AMBIL PROFIT' : st === 'WARN' ? 'WASPADA' : 'TAHAN'}</span></div>
+      <div class="grid">\${lv('Harga sekarang', rp(bid))}\${lv('Untung/rugi', pc(pnl / p.rp * 100) + ' · ' + (pnl >= 0 ? '+' : '−') + Rp(Math.abs(pnl)), cl(pnl))}\${lv('Stop loss', rp(p.sl), 'dn')}\${lv('Target 1', rp(p.tp1), 'up')}</div>
+      <div style="margin-top:8px">\${msg}</div><div class="row" style="margin-top:8px"><button onclick="openCoin('\${p.pair}')">Detail</button><button onclick="if(confirm('Hapus dari portofolio? (sudah dijual di Indodax)'))delPos(\${p.id})">Sudah saya jual</button></div></div>\`;
+  }).join('');
+}
+function askNotif() { if ('Notification' in window) Notification.requestPermission().then(r => alert(r === 'granted' ? 'Alarm aktif. Biarkan tab ini terbuka.' : 'Notifikasi ditolak browser.')); }
+function notify(t, b) {
+  try { if (Notification.permission === 'granted') new Notification(t, { body: b }); } catch (e) {}
+  try { const c = new (window.AudioContext || window.webkitAudioContext)(), o = c.createOscillator(); o.connect(c.destination); o.frequency.value = 880; o.start(); setTimeout(() => o.stop(), 400); } catch (e) {}
+}
+
+runScan(); loadMarket();
+setInterval(loadMarket, 15000); setInterval(() => view === 'det' && loadDet(false), 20000);
+setInterval(() => pos().length && pollPos(), 30000); setInterval(() => runScan(), 180000);
+if (pos().length) pollPos();
+</script>
+</body>
+</html>
+`;
+
+const LOGO = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <radialGradient id="glow" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#22c55e" stop-opacity=".38"/><stop offset="1" stop-color="#22c55e" stop-opacity="0"/></radialGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fde68a"/><stop offset="1" stop-color="#f59e0b"/></linearGradient>
+    <linearGradient id="sweep" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#22c55e" stop-opacity=".05"/><stop offset="1" stop-color="#22c55e" stop-opacity=".55"/></linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="#0b0f14"/>
+  <circle cx="256" cy="256" r="200" fill="url(#glow)"/>
+  <g fill="none" stroke="#22c55e" stroke-width="6" opacity=".55">
+    <circle cx="256" cy="256" r="190"/><circle cx="256" cy="256" r="130"/><circle cx="256" cy="256" r="72"/>
+    <path d="M256 66V446M66 256H446" stroke-width="4" opacity=".6"/>
+  </g>
+  <path d="M256 256 L256 66 A190 190 0 0 1 390.4 121.6 Z" fill="url(#sweep)"/>
+  <path d="M256 256 L256 66" stroke="#4ade80" stroke-width="7" stroke-linecap="round"/>
+  <circle cx="352" cy="160" r="26" fill="#22c55e" opacity=".25"/><circle cx="352" cy="160" r="13" fill="#4ade80"/>
+  <circle cx="256" cy="256" r="64" fill="url(#gold)" stroke="#b45309" stroke-width="8"/>
+  <circle cx="256" cy="256" r="48" fill="none" stroke="#b45309" stroke-width="4" opacity=".55"/>
+  <path d="M256 220 L290 258 H270 V294 H242 V258 H222 Z" fill="#7c2d12"/>
+</svg>`;
+
+async function handler(req, res) {
+  const u = new URL(req.url, 'http://x'), q = Object.fromEntries(u.searchParams), r = q.r;
+  const send = (code, body, type = 'application/json', cache) => {
+    const h = { 'Content-Type': type + '; charset=utf-8' }; if (cache) h['Cache-Control'] = cache;
+    res.writeHead(code, h); res.end(typeof body === 'string' ? body : JSON.stringify(body));
+  };
+  try {
+    if (!r) return send(200, HTML, 'text/html');
+    if (r === 'logo') return send(200, LOGO, 'image/svg+xml', 'public, max-age=86400');
+    if (r === 'market') return send(200, { t: Date.now(), coins: await market() }, 'application/json', 's-maxage=10, stale-while-revalidate=20');
+    if (r === 'news') return send(200, await news(String(q.q || 'crypto').slice(0, 100)), 'application/json', 's-maxage=300, stale-while-revalidate=600');
+    if (r === 'scan') {
+      const limit = Math.min(+q.limit || 70, 120), coins = (await market()).filter(c => !c.maint && c.price > 0), liq = coins.filter(c => c.vol >= MINVOL);
+      const pick = new Map(), add = a => a.forEach(c => pick.set(c.pair, c));
+      add([...liq].sort((a, b) => b.vol - a.vol).slice(0, Math.ceil(limit * .45)));
+      add([...liq].filter(c => c.ch24 != null).sort((a, b) => b.ch24 - a.ch24).slice(0, Math.ceil(limit * .4)));
+      add([...liq].filter(c => c.ch7 != null).sort((a, b) => b.ch7 - a.ch7).slice(0, Math.ceil(limit * .2)));
+      const list = [...pick.values()].slice(0, limit), out = []; let i = 0;
+      await Promise.all(Array.from({ length: 10 }, async () => {
+        while (i < list.length) {
+          const c = list[i++];
+          try { out.push({ pair: c.pair, sym: c.sym, name: c.name, price: c.price, ch24: c.ch24, vol: c.vol, a: analyze(await candles(c.pair, '60', 240), c) }); } catch (e) {}
+        }
+      }));
+      out.sort((x, y) => y.a.score - x.a.score);
+      return send(200, { t: Date.now(), total: coins.length, scanned: list.length, results: out }, 'application/json', 's-maxage=60, stale-while-revalidate=120');
+    }
+    if (r === 'coin') {
+      const pair = String(q.pair || '').toLowerCase();
+      if (!/^[a-z0-9]{2,15}_idr$/.test(pair)) throw new Error('Pair tidak valid');
+      const tf = ['15', '60', '240', '1D'].includes(q.tf) ? q.tf : '60';
+      const [tkr, cs60, csTf, all] = await Promise.all([jget('/api/ticker/' + pair), candles(pair, '60', 240), tf === '60' ? null : candles(pair, tf, 240), market().catch(() => [])]);
+      const k = tkr.ticker || {}, m = all.find(x => x.pair === pair) || {};
+      const tk = { price: +k.last, buy: +k.buy, sell: +k.sell, vol: +k.vol_idr || 0, ch24: m.ch24 != null ? m.ch24 : null, spread: +k.buy > 0 && +k.sell > 0 ? (k.sell - k.buy) / k.sell * 100 : null };
+      return send(200, { pair, sym: m.sym || pair.split('_')[0].toUpperCase(), name: m.name || '', price: tk.price, buy: tk.buy, sell: tk.sell, vol: tk.vol, ch24: tk.ch24, ch7: m.ch7 != null ? m.ch7 : null, spread: tk.spread, candles: csTf || cs60, candles60: cs60, a: analyze(cs60, tk) }, 'application/json', 's-maxage=5, stale-while-revalidate=10');
+    }
+    send(404, { error: 'rute tidak dikenal' });
+  } catch (e) { send(500, { error: e.message }); }
+}
+
+module.exports = handler;
+module.exports.config = { maxDuration: 30 };
+if (require.main === module) {
+  const port = process.env.PORT || 3000;
+  require('http').createServer(handler).listen(port, () => console.log('Buka http://localhost:' + port));
+}
